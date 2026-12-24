@@ -6,8 +6,8 @@
 !--------------------------------------------------------------------------------------------------!
 
 ! **************************************************************************************************
-!> \brief  Creates the prokyon input section
-!> \author Hossam Elgabarty (hossam.elgabarty@upb.de)
+!> \brief  Creates the Prokyon input section
+!> \author Hossam Elgabarty (hossam.elgabarty@upb.de), Omid Shayestehpour
 !> \date   2025-09-20
 ! **************************************************************************************************
 MODULE input_cp2k_prokyon
@@ -44,9 +44,9 @@ MODULE input_cp2k_prokyon
 CONTAINS
 
 ! **************************************************************************************************
-!> \brief Creates the input section controlling prokyon on-the-fly MLFF
+!> \brief Creates the input section OTF_MLFF, which controls Prokyon
 !> \param section the section to create
-!> \date 2025.09.20
+!> \date 2025-09-20
 !> \author Hossam Elgabarty (hossam.elgabarty@upb.de)
 ! **************************************************************************************************
    SUBROUTINE create_otf_mlff_section(section)
@@ -55,8 +55,9 @@ CONTAINS
 
       CPASSERT(.NOT. ASSOCIATED(section))
       CALL section_create(section, __LOCATION__, name="OTF_MLFF", &
-                          description="Section controlling on-the-fly training of Gaussian Process Regression "//&
-                          "machine-learning force field.", &
+                          description="Section controlling on-the-fly training of a machine-learning force"//&
+                          " field. Model parameters that are not set here are taken from the Prokyon"//&
+                          " input file (see INPUT_FILE) or from the defaults of Prokyon.", &
                           repeats=.FALSE.)
 
       NULLIFY (keyword)
@@ -69,34 +70,35 @@ CONTAINS
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
-      CALL keyword_create(keyword, __LOCATION__, name="FIT", &
-                          description="Fit a Gaussian process regression model. Default is .TRUE."//&
-                          " If set to .FALSE. a RESTART_FILE must be provided, and in this case"//&
-                          " the restarted model will be used as-is without further training.", &
+      CALL keyword_create(keyword, __LOCATION__, name="TRAIN", &
+                          description="Train the model on the fly. If set to .FALSE., all forces are"//&
+                          " predicted with the model from the restart file, without reference steps or"//&
+                          " further training. This implies RESTART.", &
+                          usage="TRAIN F", &
                           default_l_val=.TRUE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="RESTART", &
-                          description="Restart an existing model. Default is .FALSE."//&
-                          " If set to .tRUE. a RESTART_FILE must be provided. Model fitting will"//&
-                          " be resumed from the restart data if FIT is set to .TRUE. .", &
+                          description="Continue with the model from the restart file, see RESTART_FILE."//&
+                          " The training is resumed, unless TRAIN is set to .FALSE.", &
                           default_l_val=.FALSE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="PREDICT_ENERGY", &
-                          description="Use the GPR model to predict the energy. If .FALSE. the model "//&
-                          " predicts only the forces", &
+                          description="Use the ML model to predict the energy. If .FALSE., the model is"//&
+                          " trained on and predicts only the forces, and the energy of predicted"//&
+                          " steps is set to zero.", &
                           default_l_val=.TRUE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="PREDICT_STRESS", &
-                          description="Use the GPR model to predict the stress tensor.", &
+                          description="Use the ML model to predict the stress tensor.", &
                           default_l_val=.FALSE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
@@ -105,7 +107,7 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="NOISE_E", &
                           description="Energy noise per atom", &
                           usage="NOISE_E {REAL}", &                          
-                          default_r_val=cp_unit_to_cp2k(value=0.5_dp, unit_str="kjmol"), &
+                          default_r_val=cp_unit_to_cp2k(value=0.05_dp, unit_str="kjmol"), &
                           unit_str="kjmol")
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -113,7 +115,7 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="NOISE_F", &
                           description="Force noise per atom", &
                           usage="NOISE_F {REAL}", &                          
-                          default_r_val=cp_unit_to_cp2k(value=10.0_dp, unit_str="kjmol*angstrom^-1"), &
+                          default_r_val=cp_unit_to_cp2k(value=5.0_dp, unit_str="kjmol*angstrom^-1"), &
                           unit_str="kjmol*angstrom^-1")
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -121,7 +123,7 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="NOISE_S", &
                           description="Stress tensor noise", &
                           usage="NOISE_S {REAL}", &
-                          default_r_val=cp_unit_to_cp2k(value=0.06_dp, unit_str="kjmol*angstrom^-3"), &
+                          default_r_val=cp_unit_to_cp2k(value=0.01_dp, unit_str="kjmol*angstrom^-3"), &
                           unit_str="kjmol*angstrom^-3")
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -136,8 +138,8 @@ CONTAINS
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="MAX_MEMORY", &
-                          description="Memory in GiB that sizes xFlare's frame cap when frame_cap"//&
-                          " = -1", &                          
+                          description="Memory in GiB that sizes xFlare's frame cap when FRAME_CAP"//&
+                          " is -1.", &
                           usage="MAX_MEMORY 50.0", &
                           type_of_var=real_t, &
                           repeats=.FALSE.)
@@ -146,43 +148,43 @@ CONTAINS
 
 
       CALL keyword_create(keyword, __LOCATION__, name="FRAME_CAP", &
-           description="Maximum number of reference frames kept, together with their sparse "//&
-           "atom environments. -1 = automatic: about 200,000 atoms in all kept frames, "//&
-           " or from max_memory; 0 = no cap; otherwise at least 2", &
+                          description="Maximum number of reference frames kept, together with their sparse"//&
+                          " atom environments. -1 = automatic: about 200,000 atoms in all kept frames,"//&
+                          " or from MAX_MEMORY; 0 = no cap; otherwise at least 2.", &
                           usage="FRAME_CAP 1000", &
-                          default_i_val= -1_int_4, &
+                          default_i_val=-1_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       
       CALL keyword_create(keyword, __LOCATION__, name="FRAME_BUFFER", &
-           description="Number of frames above frame_cap that triggers their removal down"//&
-           " to frame_cap. Default: 20, at least 1)", &
+                          description="Number of frames above FRAME_CAP that triggers their removal down"//&
+                          " to FRAME_CAP. Must be at least 1.", &
                           usage="FRAME_BUFFER 20", &
-                          default_i_val= 20_int_4, &
+                          default_i_val=20_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)      
 
 
       CALL keyword_create(keyword, __LOCATION__, name="REF_THRESH", &
-                          description="Force uncertainty threshold to trigger a DFT calculation. "//&
-                          " Value depends on the employed trigger metric (set in the prokyon "//&
-                          "input file). Default metric is RMS_LOCAL (see prokyon documentation)", &
-                          usage="REF_THRESHOLD 10.0", &
+                          description="Force uncertainty threshold to trigger a reference calculation."//&
+                          " The value depends on the employed trigger metric (set in the Prokyon"//&
+                          " input file). The default metric is RMS_LOCAL (see Prokyon documentation).", &
+                          usage="REF_THRESH 10.0", &
                           default_r_val=cp_unit_to_cp2k(value=10.0_dp, &
                           unit_str="kjmol*angstrom^-1"), &
-                          type_of_var=real_t, &
+                          unit_str="kjmol*angstrom^-1", &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       
       CALL keyword_create(keyword, __LOCATION__, name="REF_INTERVAL", &
-                          description="Reference steps interval while RMS_LOCAL stays at REF_THRESH", &
+                          description="Interval between reference steps while RMS_LOCAL stays at REF_THRESH.", &
                           usage="REF_INTERVAL 15", &
-                          default_i_val= 15_int_4, &
+                          default_i_val=15_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -191,8 +193,8 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="REF_EXPONENT", &
                           description="For RMS_LOCAL trigger metric: Exponent of the sum; "//&
                           "0 gives equidistant reference steps at each REF_INTERVAL", &
-                          usage="REF_EXPONENT 4.0", &
-                          default_r_val= 4.0_dp, &
+                          usage="REF_EXPONENT 6.0", &
+                          default_r_val=6.0_dp, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -208,10 +210,12 @@ CONTAINS
 
 
       CALL keyword_create(keyword, __LOCATION__, name="HIGH_ERR_THRESH", &
-                          description="Force error threshold for selecting high-error atom "&
-                          " environments for adding to the sparse set. ", &
+                          description="Force error threshold for selecting high-error atom"//&
+                          " environments for adding to the sparse set.", &
+                          usage="HIGH_ERR_THRESH 20.0", &
                           default_r_val=cp_unit_to_cp2k(value=20.0_dp, &
                           unit_str="kjmol*angstrom^-1"), &
+                          unit_str="kjmol*angstrom^-1", &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -228,8 +232,8 @@ CONTAINS
 
 
       CALL keyword_create(keyword, __LOCATION__, name="PURGE_WFN_HISTORY", &
-                          description="Purge the wave function history if this number of steps "//&
-                          " is consequetively performed with the MLFF.", &
+                          description="Purge the wave function history if this number of consecutive"//&
+                          " steps is performed with the ML model.", &
                           default_i_val= 10_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
@@ -240,17 +244,15 @@ CONTAINS
                           description="Force this number of training steps"//&
                           " before attempting any predictions", &
                           usage="REF_INITIAL {INTEGER}", &
-                          default_i_val=0_int_4, &
+                          default_i_val=2_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="RESTART_FILE", &
-                          description="Name of the restart file (Default: prokyon.log)."//&
-                          " Will be created if it does not exist."//&
-                          " Can be used to restart from an existing model, but in this case "//&
-                          " the file name must be explicitly given and RESTART must be set "//&
-                          " to TRUE.", &
+                          description="Name of the restart file. The default is <PROJECT>-prokyon.restart."//&
+                          " It is read if RESTART is set, and written during the training. Without"//&
+                          " RESTART, a new file is started and an existing one is renamed.", &
                           usage="RESTART_FILE <FILENAME>", &
                           repeats=.FALSE., &
                           default_lc_val="", &
@@ -268,7 +270,8 @@ CONTAINS
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="OUTPUT_FILE", &
-                          description="Optional: Prokyon input file.", &
+                          description="Name of the Prokyon log file. The default is"//&
+                          " <PROJECT>_prokyonLog.log.", &
                           usage="OUTPUT_FILE <FILENAME>", &
                           repeats=.FALSE., &
                           default_lc_val="", &
@@ -276,18 +279,22 @@ CONTAINS
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
-      CALL keyword_create(keyword, __LOCATION__, name="N_THREADS", &
-                          description="Optional: Prokyon input file.", &
-                          usage="N_THREADS {INTEGER}", &
+      CALL keyword_create(keyword, __LOCATION__, name="MAX_THREADS", &
+                          description="Maximum number of OpenMP threads used inside Prokyon. A warning is"//&
+                          " printed if it is not set, because 1 thread can be slow. max_threads in the"//&
+                          " Prokyon input file is ignored.", &
+                          usage="MAX_THREADS {INTEGER}", &
                           default_i_val=1_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="OPTIMIZE_HYPS", &
-                          description="Perform a hyperparameter optimization at this MD step.", &
-                          usage="OPTIMIZE_HYPS {INTEGER}", &
-                          default_i_val=0_int_4, &
+                          description="Perform a hyperparameter optimization after this number of"//&
+                          " reference steps. Several numbers in increasing order can be given."//&
+                          " 0 switches the optimization off.", &
+                          usage="OPTIMIZE_HYPS 10 20 50", &
+                          n_var=-1, default_i_vals=[10_int_4], &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -321,13 +328,13 @@ CONTAINS
       NULLIFY (keyword)
       CALL section_create(sub_section, __LOCATION__, name="DESCRIPTOR", &
            description="Warning: This feature is still under development."//&
-                       " For now please skip this subsection and use the "//&
-                       " prokyon input file."//&
-                       NEW_LINE('A') //&
-                       " Add a descriptor to the model. Can be repeated to"//&
+                       " For now, please skip this subsection and use the"//&
+                       " Prokyon input file."//&
+                       NEW_LINE('A')//&
+                       "Add a descriptor to the model. Can be repeated to"//&
                        " use multiple descriptors."//&
-                       "If not specified, the defaults will be used or read from the"//&
-                       "prokyon input file.", &
+                       " If not specified, the defaults will be used or read from the"//&
+                       " Prokyon input file.", &
                        repeats=.TRUE., n_keywords=6)
 
       CALL keyword_create(keyword, __LOCATION__, name="TYPE", &
@@ -450,7 +457,7 @@ CONTAINS
 
 !~       CPASSERT(.NOT. ASSOCIATED(section))
 !~       CALL section_create(section, __LOCATION__, name="PRINT", &
-!~                           description="Section of possible print output from prokyon.", &
+!~                           description="Section of possible print output from Prokyon.", &
 !~                           n_keywords=0, n_subsections=5, repeats=.FALSE.)
 
 !~       NULLIFY (print_key, keyword)
