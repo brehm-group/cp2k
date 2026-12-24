@@ -38,7 +38,8 @@ MODULE qs_upf_inverse_scf
                                               section_vals_type,&
                                               section_vals_val_get
    USE kinds,                           ONLY: dp
-   USE kpoint_methods,                  ONLY: kpoint_star_operator
+   USE kpoint_methods,                  ONLY: kpoint_star_operator,&
+                                              kpoint_star_symmetrize_guess
    USE kpoint_transitional,             ONLY: set_1d_pointer,&
                                               set_2d_pointer
    USE kpoint_types,                    ONLY: kpoint_native_operator_clear
@@ -63,7 +64,8 @@ MODULE qs_upf_inverse_scf
    USE qs_kind_types,                   ONLY: get_qs_kind,&
                                               qs_kind_type
    USE qs_kinetic,                      ONLY: build_kinetic_matrix
-   USE qs_kpoint_density_state,         ONLY: kpoint_density_state_initialize
+   USE qs_kpoint_density_state,         ONLY: kpoint_density_state_initialize,&
+                                              kpoint_density_state_mulliken
    USE qs_kpoint_operators,             ONLY: kpoint_operator_set_native,&
                                               kpoint_slot_ks,&
                                               kpoint_slot_s,&
@@ -130,11 +132,44 @@ MODULE qs_upf_inverse_scf
    PUBLIC :: qs_upf_inverse_scf_prepare, qs_upf_inverse_scf_active
    PUBLIC :: qs_upf_inverse_scf_collocate, qs_upf_inverse_scf_integrate, qs_upf_inverse_scf_core
    PUBLIC :: qs_upf_inverse_scf_initialize, qs_upf_inverse_scf_reset
-   PUBLIC :: qs_upf_inverse_scf_traces
+   PUBLIC :: qs_upf_inverse_scf_traces, qs_upf_inverse_scf_mulliken
    PUBLIC :: qs_upf_inverse_scf_paw_evaluate, qs_upf_inverse_scf_add_paw
    PUBLIC :: qs_upf_inverse_scf_core_response
    PUBLIC :: qs_upf_inverse_scf_response
 CONTAINS
+
+! **************************************************************************************************
+!> \brief Evaluate Mulliken populations with the same metric and symmetry expansion as the SCF.
+!>        Each spatial partner can associate a different orbital with a given atom.
+!> \param ks_env Quickstep environment with the current Bloch density.
+!> \param populations Spin-resolved AO populations before the caller's MPI reduction.
+! **************************************************************************************************
+   SUBROUTINE qs_upf_inverse_scf_mulliken(ks_env, populations)
+      TYPE(qs_ks_env_type), POINTER                      :: ks_env
+      REAL(dp), INTENT(OUT)                              :: populations(:, :)
+
+      COMPLEX(dp), ALLOCATABLE                           :: density(:, :, :)
+      INTEGER                                            :: ik, spin
+      TYPE(qs_upf_inverse_scf_type), POINTER             :: state
+
+      CALL get_ks_env(ks_env, upf_inverse=state)
+      CPASSERT(ASSOCIATED(state))
+      IF (.NOT. ANY(state%bloch%star%operation /= 0)) THEN
+         CALL kpoint_density_state_mulliken(state%bloch%kpoints, populations)
+         RETURN
+      END IF
+
+      populations = 0.0_dp
+      DO spin = 1, SIZE(populations, 2)
+         CALL qs_upf_inverse_kpoints_density(state%bloch, spin, density)
+         ! The expanded density is replicated and the caller sums over all ranks.
+         IF (.NOT. state%bloch%kpoints%para_env%is_source()) CYCLE
+         DO ik = 1, SIZE(state%bloch%weights)
+            populations(:, spin) = populations(:, spin) + state%bloch%weights(ik)* &
+                                   SUM(REAL(density(:, :, ik)*CONJG(state%metric_k(:, :, ik)), dp), DIM=2)
+         END DO
+      END DO
+   END SUBROUTINE qs_upf_inverse_scf_mulliken
 
 ! **************************************************************************************************
 !> \brief Transform the native energy-weighted Bloch density into the ordinary image storage.
@@ -532,9 +567,11 @@ CONTAINS
 !> \brief Build the original short-range local, Dion and soft kinetic operator in the inverse frame.
 !>        The long-range ionic/core Coulomb term remains in native Poisson energy accounting.
 !> \param ks_env ...
+!> \param symmetrize_guess Average the initial fixed-occupation OT Hamiltonian over the little group.
 ! **************************************************************************************************
-   SUBROUTINE qs_upf_inverse_scf_core(ks_env)
+   SUBROUTINE qs_upf_inverse_scf_core(ks_env, symmetrize_guess)
       TYPE(qs_ks_env_type), INTENT(INOUT)                :: ks_env
+      LOGICAL, INTENT(IN), OPTIONAL                      :: symmetrize_guess
 
       COMPLEX(dp), ALLOCATABLE                           :: atomic_m(:, :), atomic_t(:, :)
       INTEGER                                            :: axis
@@ -549,7 +586,7 @@ CONTAINS
       CALL get_ks_env(ks_env, upf_inverse=state)
       CPASSERT(ASSOCIATED(state))
       IF (ASSOCIATED(state%bloch%kpoints)) THEN
-         CALL core_bloch(ks_env, state)
+         CALL core_bloch(ks_env, state, symmetrize_guess)
          RETURN
       END IF
       CALL get_ks_env(ks_env, upf_inverse=state, &
@@ -1300,10 +1337,12 @@ CONTAINS
 !> \brief Refresh the complete spin-resolved native KS provider after folding Hartree/XC.
 !> \param state ...
 !> \param source ...
+!> \param symmetrize_guess Average the initial fixed-occupation OT Hamiltonian over the little group.
 ! **************************************************************************************************
-   SUBROUTINE register_bloch_spin(state, source)
+   SUBROUTINE register_bloch_spin(state, source, symmetrize_guess)
       TYPE(qs_upf_inverse_scf_type), INTENT(IN)          :: state
       TYPE(dbcsr_p_type), POINTER                        :: source(:, :)
+      LOGICAL, INTENT(IN), OPTIONAL                      :: symmetrize_guess
 
       COMPLEX(dp), ALLOCATABLE                           :: reduced(:, :, :)
       INTEGER                                            :: col, ik, local, row, spin
@@ -1316,6 +1355,9 @@ CONTAINS
          CALL kpoint_star_operator(state%bloch%star, state%ks_k(:, :, :, spin), reduced)
          DO local = 1, SIZE(native, 1)
             ik = state%bloch%kp_range(1) + local - 1
+            IF (PRESENT(symmetrize_guess)) THEN
+               IF (symmetrize_guess) CALL kpoint_star_symmetrize_guess(state%bloch%star, ik, reduced(:, :, ik))
+            END IF
             layout => state%bloch%kpoints%kp_env(local)%density_struct
             CALL cp_cfm_create(native(local, spin), layout)
             native(local, spin)%local_data = CMPLX(0.0_dp, 0.0_dp, dp)
@@ -1339,10 +1381,12 @@ CONTAINS
 !> \brief Build fixed original core/kinetic Bloch operators on the native physical-cell grid.
 !> \param ks_env ...
 !> \param state ...
+!> \param symmetrize_guess Average the initial fixed-occupation OT Hamiltonian over the little group.
 ! **************************************************************************************************
-   SUBROUTINE core_bloch(ks_env, state)
+   SUBROUTINE core_bloch(ks_env, state, symmetrize_guess)
       TYPE(qs_ks_env_type), INTENT(IN)                   :: ks_env
       TYPE(qs_upf_inverse_scf_type), INTENT(INOUT)       :: state
+      LOGICAL, INTENT(IN), OPTIONAL                      :: symmetrize_guess
 
       COMPLEX(dp), ALLOCATABLE                           :: atomic_m(:, :), gaussian(:, :, :), &
                                                             matrix(:, :)
@@ -1400,7 +1444,7 @@ CONTAINS
          state%ks_k(:, :, :, spin) = state%core_k
       END DO
       CALL register_bloch(state, kinetic, kpoint_slot_t, state%kinetic_k)
-      IF (ASSOCIATED(source)) CALL register_bloch_spin(state, source)
+      IF (ASSOCIATED(source)) CALL register_bloch_spin(state, source, symmetrize_guess)
       CALL local_r%release()
       CALL zero%release()
       CALL unit_tau%release()
@@ -1490,8 +1534,8 @@ CONTAINS
          IF (kinds(ikind)%ghost) CYCLE
          IF (ASSOCIATED(kinds(ikind)%gth_potential)) THEN
             ASSOCIATE (pot => kinds(ikind)%gth_potential)
-               IF (pot%soc .OR. pot%lsdpot .OR. pot%nlcc) THEN
-                  CPABORT("Mixed UPF needs scalar GTH without NLCC")
+               IF (pot%soc .OR. pot%lsdpot) THEN
+                  CPABORT("Mixed UPF needs scalar GTH")
                END IF
             END ASSOCIATE
             CYCLE

@@ -288,6 +288,10 @@ MODULE kpoint_types
       ! Complete accepted/trial Bloch densities on native group layouts. Explicitly activated.
       TYPE(cp_cfm_type), ALLOCATABLE :: native_density(:, :), native_trial(:, :)
       LOGICAL :: native_trial_valid = .FALSE., native_density_seeded = .FALSE.
+      ! The initial restart request is consumed once, including across changes of mesh.
+      LOGICAL :: native_restart_attempted = .FALSE.
+      ! Only a density read from the restart file is eligible for the initial thermal OT guess.
+      LOGICAL :: native_restart_pending = .FALSE.
       INTEGER :: native_density_representation = 0
       ! Selected AO indices, accepted density/potential, and a separate cached trial density.
       TYPE(tensorial_shell_type), ALLOCATABLE :: shells(:)
@@ -539,6 +543,7 @@ CONTAINS
       END IF
       kpoint%native_trial_valid = .FALSE.
       kpoint%native_density_seeded = .FALSE.
+      kpoint%native_restart_pending = .FALSE.
       kpoint%native_density_representation = 0
    END SUBROUTINE kpoint_native_density_clear
 
