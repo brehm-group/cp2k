@@ -102,10 +102,14 @@ CONTAINS
 !> \param ao_coef ...
 !> \param rel_control relativistic method of the SCF: an all-electron atom is computed with the same
 !>        scalar-relativistic Hamiltonian (scaled ZORA for X2C), otherwise without relativistic terms
+!> \param etot       Atomic total energy [Ha]
+!> \param force_rks  Ignore magnetization and broken-symmetry occupations
+!> \param converged  Whether the atomic SCF calculation converged  
 ! **************************************************************************************************
    SUBROUTINE calculate_atomic_orbitals(atomic_kind, qs_kind, agrid, iunit, pmat, fmat, &
                                         density, wavefunction, wfninfo, confine, xc_section, nocc, &
-                                        which_l, which_n, proj_shell_charge, ao_coef, rel_control)
+                                        which_l, which_n, proj_shell_charge, ao_coef, rel_control, &
+                                        etot, force_rks, converged)
       TYPE(atomic_kind_type), INTENT(IN)                 :: atomic_kind
       TYPE(qs_kind_type), INTENT(IN)                     :: qs_kind
       TYPE(grid_atom_type), OPTIONAL                     :: agrid
@@ -115,6 +119,8 @@ CONTAINS
       REAL(KIND=dp), DIMENSION(:), OPTIONAL, POINTER     :: density
       REAL(KIND=dp), DIMENSION(:, :), OPTIONAL, POINTER  :: wavefunction, wfninfo
       LOGICAL, INTENT(IN), OPTIONAL                      :: confine
+      LOGICAL, INTENT(IN), OPTIONAL                      :: force_rks
+      LOGICAL, INTENT(OUT), OPTIONAL                     :: converged
       TYPE(section_vals_type), OPTIONAL, POINTER         :: xc_section
       INTEGER, DIMENSION(:), OPTIONAL                    :: nocc
       INTEGER, INTENT(IN), OPTIONAL                      :: which_l, which_n
@@ -131,8 +137,10 @@ CONTAINS
       INTEGER, DIMENSION(0:lmat, 100)                    :: set_index, shell_index
       INTEGER, DIMENSION(:), POINTER                     :: nshell
       INTEGER, DIMENSION(:, :), POINTER                  :: first_sgf, ls
-      LOGICAL                                            :: ecp_semi_local, ghost, has_pp, uks
+      LOGICAL                                            :: ecp_semi_local, ghost, has_pp, uks, &
+                                                            use_rks, scf_converged
       REAL(KIND=dp)                                      :: ok, qleft, scal, take, zeff
+      REAL(KIND=dp), INTENT(OUT), OPTIONAL               :: etot      
       REAL(KIND=dp), DIMENSION(0:lmat, 10)               :: occupation_neutral
       REAL(KIND=dp), DIMENSION(0:lmat, 10, 2)            :: edelta
       TYPE(all_potential_type), POINTER                  :: all_potential
@@ -145,6 +153,18 @@ CONTAINS
       TYPE(gto_basis_set_type), POINTER                  :: orb_basis_set
       TYPE(sgp_potential_type), POINTER                  :: sgp_potential
 
+      
+      use_rks = PRESENT(ao_coef)
+
+      IF (PRESENT(force_rks)) THEN
+         use_rks = use_rks .OR. force_rks
+      END IF
+
+      scf_converged = .FALSE.
+
+      IF (PRESENT(etot)) etot = 0.0_dp
+      IF (PRESENT(converged)) converged = .FALSE.
+      
       IF (PRESENT(ao_coef) .OR. PRESENT(which_l) .OR. &
           PRESENT(which_n) .OR. PRESENT(proj_shell_charge)) THEN
          IF (.NOT. PRESENT(ao_coef) .OR. .NOT. PRESENT(which_l) .OR. &
@@ -240,6 +260,11 @@ CONTAINS
       ! optimization defaults
       atom%optimization = atom_optimization
 
+
+      IF (PRESENT(etot)) THEN
+         atom%optimization%eps_scf = 1.0e-9_dp
+      END IF
+      
       ! set up the electronic state
       CALL init_atom_electronic_state(atomic_kind=atomic_kind, &
                                       qs_kind=qs_kind, &
@@ -247,7 +272,7 @@ CONTAINS
                                       ncore=ncore, &
                                       nelem=nelem, &
                                       edelta=edelta, &
-                                      rks=PRESENT(ao_coef))
+                                      rks=use_rks)
 
       ! restricted or unrestricted?
       IF (SUM(ABS(edelta)) > 0.0_dp) THEN
@@ -407,11 +432,18 @@ CONTAINS
 
       IF (.NOT. ghost) THEN
          IF (PRESENT(iunit)) THEN
-            CALL calculate_atom(atom, iunit)
+            CALL calculate_atom(atom, iunit, converged=scf_converged)
          ELSE
-            CALL calculate_atom(atom, -1)
+            CALL calculate_atom(atom, -1, converged=scf_converged)
          END IF
+         IF (PRESENT(etot)) THEN
+            etot = atom%energy%etot
+         END IF
+      ELSE
+         scf_converged = .TRUE.         
       END IF
+      IF (PRESENT(converged)) converged = scf_converged
+      
       IF (PRESENT(pmat)) THEN
          ! recover density matrix in CP2K/GPW order and normalization
          CALL get_gto_basis_set(orb_basis_set, &

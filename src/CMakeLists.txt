@@ -347,6 +347,11 @@ else()
   set(CP2K_DATA_INSTALL_DIR "${CP2K_DATA_DIR}")
 endif()
 
+add_library(prokyon SHARED IMPORTED)
+set_target_properties(prokyon PROPERTIES
+  IMPORTED_LOCATION "/pc2/users/h/hossame/scratch/prokyon/libprokyon_omp.so")
+target_link_libraries(cp2k PUBLIC prokyon)
+
 target_link_libraries(cp2k PUBLIC cp2k_link_libs)
 
 # Link Torch and GauXC PRIVATE so TorchConfig.cmake's -Wl,--no-as-needed flags,

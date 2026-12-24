@@ -1,0 +1,2306 @@
+!--------------------------------------------------------------------------------------------------!
+!--------------------------------------------------------------------------------------------------!
+!   CP2K: A general program to perform molecular dynamics simulations                              !
+!   Copyright 2000-2026 CP2K developers group <https://cp2k.org>                                   !
+!                                                                                                  !
+!   SPDX-License-Identifier: GPL-2.0-or-later                                                      !
+!--------------------------------------------------------------------------------------------------!
+
+! **************************************************************************************************
+!> \brief Interface to Prokyon, a library for on-the-fly fitting of Machine Learning Force Fields
+!> \brief prokyon website link
+!> \author Hossam Elgabarty
+! **************************************************************************************************
+MODULE prokyon_control_methods
+   USE prokyon_interface_types,         ONLY: prokyon_env_type!, prokyon_kernel_status_type
+   USE atomic_kind_types,               ONLY: atomic_kind_type, get_atomic_kind
+   USE ISO_C_BINDING,                   ONLY: C_CHAR, C_DOUBLE,&
+                                              C_INT, C_NULL_CHAR,&
+                                              C_NULL_PTR, C_PTR,&
+                                              C_LOC, C_ASSOCIATED,&
+                                              C_BOOL, C_F_POINTER, C_SIZE_T
+   USE cp_units,                        ONLY: cp_unit_from_cp2k
+   USE cp_log_handling,                 ONLY: cp_get_default_logger,&
+                                              cp_logger_get_default_io_unit,&
+                                              cp_logger_type
+   
+   USE kinds,                           ONLY: dp, int_4, default_path_length
+   USE input_section_types,             ONLY: section_vals_type,&
+                                              section_vals_get,&
+                                              section_vals_val_get,&
+                                              section_vals_get_subs_vals, &
+                                              !section_vals_val_set
+                                              section_vals_duplicate, &
+                                              section_vals_release, &
+                                              section_vals_remove_values
+                                              
+   USE qs_environment_types,            ONLY: get_qs_env,&
+                                              qs_environment_type
+   USE qs_subsys_types,                 ONLY: qs_subsys_get, &
+                                              qs_subsys_type
+   USE cp_units,                        ONLY: cp_unit_from_cp2k
+   USE particle_types,                  ONLY: particle_type
+   USE particle_list_types,             ONLY: particle_list_type
+   USE qs_force_types,                  ONLY: qs_force_type
+   USE cp_subsys_types,                 ONLY: cp_subsys_get, cp_subsys_type, &
+                                              pack_subsys_particles, unpack_subsys_particles
+   USE cell_types,                      ONLY: cell_type, use_perd_none, use_perd_xyz, get_cell
+   USE virial_types,                    ONLY: virial_type
+   USE qs_kind_types,                   ONLY: get_qs_kind,&
+                                              get_qs_kind_set,&
+                                              qs_kind_type
+   USE cp_subsys_types,                 ONLY: cp_subsys_get,&
+                                              cp_subsys_type
+                                                 
+   USE message_passing,                 ONLY: mp_para_env_type, mp_para_env_release
+   USE, INTRINSIC :: IEEE_ARITHMETIC,   ONLY: ieee_is_finite
+
+#include "./base/base_uses.f90"
+
+   IMPLICIT NONE
+   PRIVATE
+   CHARACTER(len=*), PARAMETER, PRIVATE :: moduleN = 'prokyon_control_methods'
+
+   
+   PUBLIC :: prokyon_calc_energy_force, prokyon_add_structure, prokyon_env_init, prokyon_env_release,&
+             prokyon_send_structure
+
+!~  -------------------------------------------------------------------------------------------------
+
+   TYPE, BIND(C) :: prokyon_kernel_status_type
+      TYPE(C_PTR)                                         :: n_envs
+      REAL(C_DOUBLE)                                      :: maxloc = 0.0_dp
+      REAL(C_DOUBLE)                                      :: mae = 0.0_dp
+      REAL(C_DOUBLE)                                      :: rmse = 0.0_dp
+      REAL(C_DOUBLE)                                      :: maxe = 0.0_dp
+      REAL(C_DOUBLE)                                      :: t_train = 0.0_dp
+      REAL(C_DOUBLE)                                      :: t_predict = 0.0_dp
+      REAL(C_DOUBLE)                                      :: t_load = 0.0_dp
+      REAL(C_DOUBLE)                                      :: memory = 0.0_dp
+   END TYPE prokyon_kernel_status_type
+
+  INTERFACE
+
+    !=============================================================
+    ! Library and instance lifecycle
+    !=============================================================
+
+    FUNCTION prokyon_initialize() &
+        BIND(C, NAME="prokyon_initialize") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_finalize() &
+        BIND(C, NAME="prokyon_finalize") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_create_instance(pinstance) &
+        BIND(C, NAME="prokyon_create_instance") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), INTENT(OUT) :: pinstance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_initialize_instance(instance) &
+        BIND(C, NAME="prokyon_initialize_instance") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_destroy_instance(instance) &
+        BIND(C, NAME="prokyon_destroy_instance") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    !=============================================================
+    ! General configuration
+    !=============================================================
+
+    FUNCTION prokyon_set_max_threads(instance, i) &
+        BIND(C, NAME="prokyon_set_max_threads") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, i
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_printlevel(instance, i) &
+        BIND(C, NAME="prokyon_set_printlevel") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, i
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_console_color(instance, i) &
+        BIND(C, NAME="prokyon_set_console_color") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, i
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_basename(instance, s) &
+        BIND(C, NAME="prokyon_set_basename") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: s(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_logfile_name(instance, s) &
+        BIND(C, NAME="prokyon_set_logfile_name") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR, C_PTR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: s(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_input_file_name(instance, s) &
+        BIND(C, NAME="prokyon_set_input_file_name") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR, C_PTR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: s(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_restart_file_name(instance, s) &
+        BIND(C, NAME="prokyon_set_restart_file_name") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: s(*)       
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_restart(instance, do_restart) &
+        BIND(C, NAME="prokyon_set_restart") RESULT(rc)
+      IMPORT :: C_INT, C_BOOL
+      !LOGICAL(C_BOOL), INTENT(IN)     :: do_restart
+      INTEGER(C_INT), VALUE :: instance, do_restart
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_host_is_cp2k(instance) &
+        BIND(C, NAME="prokyon_set_host_is_cp2k") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_predict_energy(instance, i) &
+        BIND(C, NAME="prokyon_set_predict_energy") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, i
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_predict_stress_tensor(instance, i) &
+        BIND(C, NAME="prokyon_set_predict_stress_tensor") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, i
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_energy_offset(instance, eo) &
+        BIND(C, NAME="prokyon_set_energy_offset") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance
+      REAL(C_DOUBLE), VALUE :: eo
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    !=============================================================
+    ! Atoms, periodicity, and simulation cell
+    !=============================================================
+
+    FUNCTION prokyon_set_atom_count(instance, count) &
+        BIND(C, NAME="prokyon_set_atom_count") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, count
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_atom_labels(instance, nlabels, pplabels) &
+        BIND(C, NAME="prokyon_set_atom_labels") RESULT(rc)
+      IMPORT :: C_INT, C_PTR
+      INTEGER(C_INT), VALUE :: instance, nlabels
+      TYPE(C_PTR), INTENT(IN) :: pplabels(*)
+      !TYPE(C_PTR), DIMENSION(*)    :: pplabels
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_periodicity(instance, px, py, pz) &
+        BIND(C, NAME="prokyon_set_periodicity") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, px, py, pz
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_next_snapshot(instance) &
+        BIND(C, NAME="prokyon_next_snapshot") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_load_snapshot(instance) &
+        BIND(C, NAME="prokyon_load_snapshot") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_cell_vectors(instance, nval, pval) &
+        BIND(C, NAME="prokyon_set_cell_vectors") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nval
+      REAL(C_DOUBLE), INTENT(IN) :: pval(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_cell_ortho(instance, px, py, pz) &
+        BIND(C, NAME="prokyon_set_cell_ortho") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance
+      REAL(C_DOUBLE), VALUE :: px, py, pz
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    !=============================================================
+    ! Positions, reference data, and predictions
+    !=============================================================
+    FUNCTION prokyon_set_step_number(instance, step) &
+        BIND(C, NAME="prokyon_set_step_number") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, step
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_send_positions(instance, npos, ppos) &
+        BIND(C, NAME="prokyon_send_positions") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, npos
+      REAL(C_DOUBLE), INTENT(IN) :: ppos(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_send_ref_energy(instance, ener) &
+        BIND(C, NAME="prokyon_send_ref_energy") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance
+      REAL(C_DOUBLE), VALUE :: ener
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_send_ref_forces(instance, nfrc, pfrc) &
+        BIND(C, NAME="prokyon_send_ref_forces") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nfrc
+      REAL(C_DOUBLE), INTENT(IN) :: pfrc(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_send_ref_stress_tensor(instance, nstress, pstress) &
+        BIND(C, NAME="prokyon_send_ref_stress_tensor") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nstress
+      REAL(C_DOUBLE), INTENT(IN) :: pstress(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_train_on_snapshot(instance) &
+        BIND(C, NAME="prokyon_train_on_snapshot") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_receive_can_predict(instance, nres) &
+        BIND(C, NAME="prokyon_receive_can_predict") RESULT(rc)
+      IMPORT :: C_INT, C_BOOL
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT), INTENT(OUT) :: nres
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_predict(instance) &
+        BIND(C, NAME="prokyon_predict") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_receive_predicted_forces(instance, nfrc, pfrc) &
+        BIND(C, NAME="prokyon_receive_predicted_forces") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nfrc
+      REAL(C_DOUBLE), INTENT(OUT) :: pfrc(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_receive_predicted_energy(instance, penergy) &
+        BIND(C, NAME="prokyon_receive_predicted_energy") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance
+      REAL(C_DOUBLE), INTENT(OUT) :: penergy
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+   FUNCTION prokyon_receive_predicted_stress_tensor(instance, nstrs, pstrs) &
+        BIND(C, NAME="prokyon_receive_predicted_stress_tensor") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nstrs
+      REAL(C_DOUBLE), INTENT(OUT) :: pstrs(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION    
+
+    !=============================================================
+    ! Model selection and parameters
+    !=============================================================
+
+    FUNCTION prokyon_model_select(instance, model) &
+        BIND(C, NAME="prokyon_model_select") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: model(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_inline(instance, str) &
+        BIND(C, NAME="prokyon_model_setparameter_inline") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: str(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter(instance, parmname) &
+        BIND(C, NAME="prokyon_model_setparameter") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_int(instance, parmname, parmval) &
+        BIND(C, NAME="prokyon_model_setparameter_int") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance, parmval
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_real(instance, parmname, parmval) &
+        BIND(C, NAME="prokyon_model_setparameter_real") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      REAL(C_DOUBLE), VALUE :: parmval
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_string(instance, parmname, parmval) &
+        BIND(C, NAME="prokyon_model_setparameter_string") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*), parmval(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_flag(instance, parmname, parmval) &
+        BIND(C, NAME="prokyon_model_setparameter_flag") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*), parmval(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_bool(instance, parmname, parmval) &
+        BIND(C, NAME="prokyon_model_setparameter_bool") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance, parmval
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_intarray( &
+        instance, parmname, nentries, parray) &
+        BIND(C, NAME="prokyon_model_setparameter_intarray") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance, nentries
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      INTEGER(C_INT), INTENT(IN) :: parray(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_realarray( &
+        instance, parmname, nentries, parray) &
+        BIND(C, NAME="prokyon_model_setparameter_realarray") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nentries
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      REAL(C_DOUBLE), INTENT(IN) :: parray(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_querystatus_int( &
+        instance, parmname, idx, parmval) &
+        BIND(C, NAME="prokyon_model_querystatus_int") RESULT(rc)
+
+        IMPORT :: C_INT, C_CHAR
+
+        INTEGER(C_INT), VALUE :: instance, idx
+        CHARACTER(KIND=C_CHAR), INTENT(IN) :: parmname(*)
+        INTEGER(C_INT) :: parmval
+        INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_querystatus_real( &
+        instance, parmname, idx, parmval) &
+        BIND(C, NAME="prokyon_model_querystatus_real") RESULT(rc)
+
+        IMPORT :: C_INT, C_CHAR, C_DOUBLE
+
+        INTEGER(C_INT), VALUE :: instance, idx
+        CHARACTER(KIND=C_CHAR), INTENT(IN) :: parmname(*)
+        REAL(C_DOUBLE) :: parmval
+        INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_querystatus_string( &
+        instance, parmname, idx, pnbuflen, pbuf) &
+        BIND(C, NAME="prokyon_model_querystatus_string") RESULT(rc)
+
+        IMPORT :: C_INT, C_CHAR
+
+        INTEGER(C_INT), VALUE :: instance, idx
+        CHARACTER(KIND=C_CHAR), INTENT(IN) :: parmname(*)
+        INTEGER(C_INT) :: pnbuflen
+        CHARACTER(KIND=C_CHAR) :: pbuf(*)
+        INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_querystatus_intarray( &
+        instance, parmname, idx, pnentries, pdata) &
+        BIND(C, NAME="prokyon_model_querystatus_intarray") RESULT(rc)
+
+        IMPORT :: C_INT, C_CHAR
+
+        INTEGER(C_INT), VALUE :: instance, idx
+        CHARACTER(KIND=C_CHAR), INTENT(IN) :: parmname(*)
+        INTEGER(C_INT) :: pnentries
+        INTEGER(C_INT) :: pdata(*)
+        INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_querystatus_stringarray( &
+        instance, parmname, idx, pnentries, pnbuflen, pbuf) &
+        BIND(C, NAME="prokyon_model_querystatus_stringarray") RESULT(rc)
+
+        IMPORT :: C_INT, C_CHAR, C_PTR
+
+        INTEGER(C_INT), VALUE :: instance, idx
+        CHARACTER(KIND=C_CHAR), INTENT(IN) :: parmname(*)
+        INTEGER(C_INT), INTENT(INOUT) :: pnentries
+        INTEGER(C_INT), INTENT(IN) :: pnbuflen(*)
+        type(C_PTR), INTENT(IN) :: pbuf(*)
+        INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    !=============================================================
+    ! Block-style model parameters
+    !=============================================================
+
+    FUNCTION prokyon_model_setparameter_block_begin(instance, parmname) &
+        BIND(C, NAME="prokyon_model_setparameter_block_begin") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_int(instance, val) &
+        BIND(C, NAME="prokyon_model_setparameter_block_int") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, val
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_real(instance, val) &
+        BIND(C, NAME="prokyon_model_setparameter_block_real") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance
+      REAL(C_DOUBLE), VALUE :: val
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_string(instance, pVALUE) &
+        BIND(C, NAME="prokyon_model_setparameter_block_string") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: pVALUE(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_flag(instance, pVALUE) &
+        BIND(C, NAME="prokyon_model_setparameter_block_flag") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR
+      INTEGER(C_INT), VALUE :: instance
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: pVALUE(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_bool(instance, val) &
+        BIND(C, NAME="prokyon_model_setparameter_block_bool") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, val
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_intarray( &
+        instance, nentries, parray) &
+        BIND(C, NAME="prokyon_model_setparameter_block_intarray") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, nentries
+      INTEGER(C_INT), INTENT(IN) :: parray(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_realarray( &
+        instance, nentries, parray) &
+        BIND(C, NAME="prokyon_model_setparameter_block_realarray") RESULT(rc)
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nentries
+      REAL(C_DOUBLE), INTENT(IN) :: parray(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_model_setparameter_block_end(instance) &
+        BIND(C, NAME="prokyon_model_setparameter_block_end") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    !=============================================================
+    ! Model initialization and status queries
+    !=============================================================
+
+    FUNCTION prokyon_model_initialize(instance) &
+        BIND(C, NAME="prokyon_model_initialize") RESULT(rc)
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    !=============================================================
+    ! Additional C++ wrappers
+    !=============================================================
+
+    FUNCTION prokyon_model_querystatus_string_buffer( &
+        instance, parmname, idx, buffer, capacity, needed) &
+        BIND(C, NAME="prokyon_model_querystatus_string_buffer") RESULT(rc)
+      IMPORT :: C_INT, C_CHAR, C_SIZE_T
+      INTEGER(C_INT), VALUE :: instance, idx
+      CHARACTER(kind=C_CHAR), INTENT(IN) :: parmname(*)
+      CHARACTER(kind=C_CHAR), INTENT(OUT) :: buffer(*)
+      INTEGER(C_SIZE_T), VALUE :: capacity
+      INTEGER(C_SIZE_T), INTENT(OUT) :: needed
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    ! TODO: The wrapper accepts a signed C int, checks its range, and
+    ! converts it to the original C++ unsigned int argument.
+    FUNCTION GetRevisionInfo_pk_interface(n) &
+        BIND(C, NAME="prokyon_get_revision_info_f") RESULT(p)
+      IMPORT :: C_INT, C_PTR
+      INTEGER(C_INT), VALUE :: n
+      TYPE(C_PTR) :: p
+    END FUNCTION
+
+    FUNCTION GetSourceVersion_pk_interface() &
+        BIND(C, NAME="prokyon_get_source_version_f") RESULT(p)
+      IMPORT :: C_PTR
+      TYPE(C_PTR) :: p
+    END FUNCTION
+
+  END INTERFACE
+
+!~  -------------------------------------------------------------------------------------------------
+
+CONTAINS
+
+!! **************************************************************************************************
+!!> \brief Initialization
+!!> \param prokyon_env
+!!> \param qs_env
+!!> \param mlff input section
+!!> \param paraJ_env
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_env_init(prokyon_env, qs_env, mlff_section, para_env)
+      TYPE(prokyon_env_type), POINTER                        :: prokyon_env
+      TYPE(qs_environment_type), INTENT(IN), POINTER         :: qs_env
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      TYPE(section_vals_type), POINTER                       :: cur_section, descriptor_section
+      INTEGER                                                :: natoms, iatom, i, ret, nperiodic,&
+                                                                n_descriptors, idesc, output_unit,&
+                                                                labels_ok, &
+                                                                nkind, ikind !TODO: remove
+      INTEGER                                                :: pk_instance, pk_success, &
+                                                                natom_kind
+      CHARACTER(LEN=6,KIND=C_CHAR), ALLOCATABLE, TARGET      :: names(:)
+      TYPE(C_PTR), DIMENSION(:), ALLOCATABLE                 :: c_names
+      TYPE(C_PTR)                                            :: mlsystem
+      TYPE(qs_subsys_type), POINTER                          :: subsys
+      TYPE(cell_type), POINTER                               :: cell
+      REAL(dp)                                               :: e_offset
+      CHARACTER(LEN=2)                                       :: element_symbol
+      TYPE(particle_list_type), POINTER                      :: particles
+      LOGICAL                                                :: explicit_cur, &
+                                                                explicit_desc, &
+                                                                atomic_e_converged, &
+                                                                keyword_explicit
+      LOGICAL(C_BOOL)                                        :: is_periodic, &
+                                                                do_energy = .FALSE. ,&
+                                                                do_cur = .FALSE. ,&
+                                                                do_fitting = .TRUE. , &
+                                                                init_ok = .TRUE.
+      INTEGER(C_INT)                                         :: do_restart_c = 0_C_INT
+      INTEGER, DIMENSION(3)                                  :: periodic
+      INTEGER, ALLOCATABLE, DIMENSION(:)                     :: descriptor_list, n_rad,&
+                                                                l_max, kernel_pow
+      REAL(kind=dp), ALLOCATABLE, DIMENSION(:)               :: e_atom_ref
+      REAL(kind=dp), ALLOCATABLE, DIMENSION(:)               :: r_cutoff, kernel_sigma
+      TYPE(cp_logger_type), POINTER                          :: logger
+      CHARACTER(LEN=default_path_length)                     :: pk_log_file, &
+                                                                pk_input_file, &
+                                                                pk_restart_file, &
+                                                                cp_project_name
+      CHARACTER(KIND=C_CHAR), ALLOCATABLE, target            :: c_str(:)
+      TYPE(atomic_kind_type), DIMENSION(:), POINTER          :: atomic_kind_set
+
+      TYPE(mp_para_env_type), POINTER                        :: para_env
+
+      CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_init'
+
+!   ------------------------------------------------------------------------
+
+      NULLIFY (prokyon_env, particles, cur_section, descriptor_section, subsys, cell,&
+               particles)
+      
+      !TODO
+      !initialize stress tensor if needed
+
+      logger => cp_get_default_logger()
+      output_unit = cp_logger_get_default_io_unit(logger)
+
+      IF (output_unit > 0) THEN
+      WRITE (output_unit, '(T2,A)') &
+           'PROKYON| Initializing a prokyon environment from CP2K subsys'
+      END IF
+
+      !TODO get banner from prokyon
+      !CALL prokyon_print_banner()
+
+      ALLOCATE(prokyon_env)
+
+      !-----------------------------------------------------------------------
+      ! Get sybsys-related data
+      !-----------------------------------------------------------------------
+
+      CALL get_qs_env(qs_env=qs_env, subsys=subsys, cell=cell, natom=natoms, &
+      atomic_kind_set=atomic_kind_set)
+      CALL qs_subsys_get(subsys, particles=particles)
+      CALL get_cell(cell=cell, periodic=periodic)
+      
+      prokyon_env%para_env => para_env
+      CALL prokyon_env%para_env%retain()
+      prokyon_env%pk_instance = -1
+
+      prokyon_env%particles => particles
+      prokyon_env%n_atoms = natoms
+      
+      prokyon_env%rscale = cp_unit_from_cp2k(1.0_dp, "angstrom")
+
+      ALLOCATE (prokyon_env%coords(3 * natoms))
+      ALLOCATE (prokyon_env%forces(3 * natoms))
+      ALLOCATE (prokyon_env%uncertainty(3 * natoms))
+
+      prokyon_env%stress_tensor(:,:) = 0.0_dp
+
+      prokyon_env%rscale = cp_unit_from_cp2k(1.0_dp, "angstrom")
+      prokyon_env%fscale = cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-1")
+      prokyon_env%sscale = cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-3")
+
+      prokyon_env%n_species = 0
+
+      !TODO: for QMMM use the particle list from qmmm_env%qs_env
+      ALLOCATE (names(natoms))
+      ALLOCATE (c_names(natoms))
+
+      DO iatom = 1, natoms
+         CALL get_atomic_kind(atomic_kind=prokyon_env%particles%els(iatom)%atomic_kind, &
+                              element_symbol=element_symbol)
+         names(iatom) = TRIM(element_symbol)//C_NULL_CHAR
+         c_names(iatom) = C_LOC(names(iatom))
+      END DO
+
+      !-----------------------------------------------------------------------
+      ! Parse input: CP2K internal parameters
+      !-----------------------------------------------------------------------
+
+      CALL section_vals_val_get(mlff_section, "PURGE_WFN_HISTORY", i_val=prokyon_env%wf_memory)
+
+      !CALL section_vals_val_get(mlff_section, "USE_QS_KIND", l_val=prokyon_env%use_qs_kind)
+
+      !-----------------------------------------------------------------------
+      ! Parse input: Parameters to be (shared with / passed to) prokyon
+      !              before model initialization
+      !-----------------------------------------------------------------------
+
+      CALL section_vals_val_get(mlff_section, "N_THREADS", i_val=prokyon_env%n_threads)
+
+      CALL section_vals_val_get(mlff_section, "FIT", l_val=prokyon_env%do_fitting)
+
+      CALL section_vals_val_get(mlff_section, "PREDICT_STRESS", &
+                                l_val=prokyon_env%do_stress)
+
+      !-----------------------------------------------------------------------
+      ! Calculate isolated atomic reference energies and send offset to prokyon
+      !-----------------------------------------------------------------------
+
+      CALL section_vals_val_get(mlff_section, "PREDICT_ENERGY", &
+                                l_val=prokyon_env%do_energy)
+
+      e_offset = 0.0_dp
+
+      IF (prokyon_env%do_energy) THEN
+
+         CALL compute_element_atomic_energies( &
+            qs_env=qs_env, &
+            atomic_energies=e_atom_ref, &
+            e_offset=e_offset, &
+            iunit=output_unit, &
+            converged=atomic_e_converged)
+
+         IF (atomic_e_converged) THEN
+            e_offset = e_offset * cp_unit_from_cp2k(1.0_dp, "kjmol")
+         END IF
+         
+      END IF
+
+      !-----------------------------------------------------------------------
+      ! Initialize a prokyon instance
+      !-----------------------------------------------------------------------
+
+      !WARNING: PK_SUCCESS is a defined parameter in prokyon
+      !here we are assuming it is defined as zero.
+      
+      IF (para_env%is_source()) THEN
+      
+         pk_success = prokyon_initialize()
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, "Failed to initialize Prokyon.")
+         END IF
+
+   
+         pk_success = prokyon_create_instance(pk_instance)
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, "Failed to create a new Prokyon instance.")
+         END IF
+         prokyon_env%pk_instance = pk_instance
+
+   
+         pk_success = prokyon_set_host_is_cp2k( pk_instance );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, "Failed to set cp2k as Prokyon host.")
+         END IF         
+
+   
+         pk_success = prokyon_set_max_threads( pk_instance, prokyon_env%N_THREADS );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 'Failed to set "max_threads" in Prokyon.')
+         END IF
+
+         
+         pk_success = prokyon_set_printlevel( pk_instance, logger%iter_info%print_level);
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set print level in Prokyon.")
+         END IF
+
+   
+         cp_project_name = TRIM(logger%iter_info%project_name)//C_NULL_CHAR
+         ALLOCATE(c_str(len(cp_project_name)))
+         DO i = 1 , len(cp_project_name)
+            c_str(i) = cp_project_name(i:i)
+         END DO
+         pk_success = prokyon_set_basename( pk_instance, c_str );
+         DEALLOCATE(c_str)
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set file basename in Prokyon.")
+         END IF
+
+         CALL section_vals_val_get(mlff_section, "OUTPUT_FILE", c_val=pk_log_file);
+         IF (pk_log_file == "") THEN
+            pk_log_file = TRIM(logger%iter_info%project_name)//"_prokyonLog.log"//C_NULL_CHAR
+         ELSE
+            pk_log_file = TRIM(pk_log_file)//C_NULL_CHAR
+         END IF
+         ALLOCATE(c_str(len(pk_log_file)))
+         DO i = 1 , len(pk_log_file)
+            c_str(i) = pk_log_file(i:i)
+         END DO
+         pk_success = prokyon_set_logfile_name( pk_instance, c_str );
+         DEALLOCATE(c_str)         
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set logfile name in Prokyon.")
+         END IF
+         
+
+         CALL section_vals_val_get(mlff_section, "INPUT_FILE", c_val=pk_input_file);
+         IF ( pk_input_file /= "" ) THEN
+            pk_input_file = TRIM(pk_input_file)//C_NULL_CHAR
+            ALLOCATE(c_str(len(pk_input_file)))
+            DO i = 1 , len(pk_input_file)
+               c_str(i) = pk_input_file(i:i)
+            END DO
+            pk_success = prokyon_set_input_file_name( pk_instance, c_str);
+            DEALLOCATE(c_str)
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set input file name in Prokyon.")
+            END IF
+         END IF
+   
+
+         CALL section_vals_val_get(mlff_section, "RESTART", l_val=prokyon_env%restart)
+         CALL section_vals_val_get(mlff_section, "RESTART_FILE", c_val=pk_restart_file);
+         ! If not fitting a model, a restart file must be provided
+         IF ( prokyon_env%do_fitting .eqv. .FALSE. ) THEN
+            IF ( pk_restart_file == "" ) THEN
+                  CALL cp_abort(__LOCATION__, &
+                  "With FIT = .FALSE., a restart file must be provided!")
+            END IF
+         END IF
+
+         do_restart_c = 0_C_INT
+         IF (prokyon_env%restart .OR. pk_restart_file /= "") THEN
+            do_restart_c = 1_C_INT
+            pk_success = prokyon_set_restart( pk_instance, do_restart_c )
+         !ELSE
+            !do_restart_c = 0
+         END IF
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set restart = true in Prokyon.")
+         END IF
+   
+         
+         IF ( pk_restart_file /= "" ) THEN
+            pk_restart_file = TRIM(pk_restart_file)//C_NULL_CHAR
+            ALLOCATE(c_str(len(pk_restart_file)))
+            DO i = 1 , len(pk_restart_file)
+               c_str(i) = pk_restart_file(i:i)
+            END DO
+            pk_success = prokyon_set_restart_file_name( pk_instance, c_str );
+            DEALLOCATE(c_str)
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set restart file name in Prokyon.")
+            END IF
+         END IF
+   
+         pk_success = prokyon_initialize_instance( pk_instance );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to initialize the prokyon instance.")
+         END IF
+
+         !-----------------------------------------------------------------------
+         ! Create model
+         !-----------------------------------------------------------------------
+   
+         IF (output_unit > 0) THEN
+            WRITE (output_unit, '(T2,A)') &
+                   'PROKYON| Initializing ML model in prokyon...'
+         END IF
+
+         
+         pk_success = prokyon_set_atom_count( pk_instance, prokyon_env%n_atoms );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set Prokyon atom count.")
+         END IF
+
+         
+         pk_success = prokyon_set_atom_labels( pk_instance, &
+              prokyon_env%n_atoms, c_names );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set Prokyon atomic atom labels.")
+         END IF
+
+         
+         pk_success = prokyon_set_periodicity( pk_instance, periodic(1), &
+              periodic(2), periodic(3) );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set Prokyon periodic boundary conditions.")
+         END IF
+
+         
+         pk_success = prokyon_model_select( pk_instance, C_CHAR_"xflare"//C_NULL_CHAR );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to set Prokyon model.")
+         END IF
+
+         
+         IF (prokyon_env%do_energy) THEN
+            pk_success = prokyon_set_predict_energy( pk_instance,  1_C_INT);
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Communication failed with prokyon.")
+            END IF
+         END IF
+   
+         IF (prokyon_env%do_energy .AND. atomic_e_converged) THEN
+
+            pk_success = prokyon_set_energy_offset( &
+               pk_instance, REAL(e_offset, C_DOUBLE))
+
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                             "Failed to set Prokyon atomic energy offset.")
+            END IF
+
+         END IF
+
+
+         IF (prokyon_env%do_stress) THEN
+            !TODO
+            !add check to exclude numerical stresses
+            pk_success = prokyon_set_predict_stress_tensor( pk_instance, 1_C_INT );
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Communication failed with prokyon.")
+            END IF
+         END IF
+
+         !-----------------------------------------------------------------------
+         ! Parse input: Parameters to be (shared with / passed to) prokyon
+         !              after model initialization
+         !-----------------------------------------------------------------------
+         
+         CALL prokyon_set_param_int(pk_instance, mlff_section, "REF_INITIAL", prokyon_env%ref_initial)
+         
+         CALL prokyon_set_param_int(pk_instance, mlff_section, "OPTIMIZE_HYPS", prokyon_env%opthyp)
+
+         CALL prokyon_set_param_bool(pk_instance, mlff_section, "ZBL_REPULSION", prokyon_env%zbl)
+
+         !CALL section_vals_val_get(mlff_section, "E_NOISE", r_val=prokyon_env%e_noise)
+         
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "NOISE_E", prokyon_env%e_noise,&
+                                     cp_unit_from_cp2k(1.0_dp, "kjmol"))
+
+         !CALL section_vals_val_get(mlff_section, "F_NOISE", r_val=prokyon_env%f_noise)
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "NOISE_F", prokyon_env%f_noise, &
+                                     cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-1"))
+
+         !CALL section_vals_val_get(mlff_section, "S_NOISE", r_val=prokyon_env%s_noise)
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "NOISE_S", prokyon_env%s_noise,&
+                                     cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-3"))
+
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "MAX_MEMORY")
+
+         CALL prokyon_set_param_int(pk_instance, mlff_section, "FRAME_CAP")
+
+         CALL prokyon_set_param_int(pk_instance, mlff_section, "FRAME_BUFFER")
+         
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "REF_THRESH", &
+              prokyon_env%dft_thresh, &
+              cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-1"))
+
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "HIGH_ERR_THRESH", &
+              prokyon_env%unc_env_thresh, &
+              cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-1"))
+         
+         CALL prokyon_set_param_int(pk_instance, mlff_section, "REF_INTERVAL")
+
+         CALL prokyon_set_param_real(pk_instance, mlff_section, "REF_EXPONENT")
+
+         CALL prokyon_set_param_int(pk_instance, mlff_section, "REF_HISTORY")
+         
+         
+         !-----------------------------------------------------------------------
+         ! Kernel Setup
+         !-----------------------------------------------------------------------
+
+         descriptor_section => section_vals_get_subs_vals(mlff_section, "DESCRIPTOR")
+         
+         CALL section_vals_get(descriptor_section,explicit=explicit_desc)
+
+         IF ( .NOT. explicit_desc) THEN
+            pk_success = prokyon_model_initialize( pk_instance );
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to initialize the prokyon model.")
+            END IF
+
+            pk_success = prokyon_model_querystatus_int( prokyon_env%pk_instance, &
+                 C_CHAR_"Kernel_Count"//C_NULL_CHAR, 1_C_INT, n_descriptors)
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to Querry kernel count form prokyon.")
+            END IF
+            
+         ELSE
+            CALL section_vals_get(descriptor_section, n_repetition=n_descriptors)
+         
+            ALLOCATE (descriptor_list(n_descriptors))
+            ALLOCATE (n_rad(n_descriptors))
+            ALLOCATE (l_max(n_descriptors))
+            ALLOCATE (r_cutoff(n_descriptors))
+            ALLOCATE (kernel_pow(n_descriptors))
+            ALLOCATE (kernel_sigma(n_descriptors))
+         
+            DO idesc = 1, n_descriptors
+               CALL section_vals_val_get(descriptor_section, "TYPE", i_rep_section=idesc, &
+                    i_val=descriptor_list(idesc))
+               !CALL prokyon_set_param_string(pk_instance, mlff_section, "REF_EXPONENT")
+               
+               CALL section_vals_val_get(descriptor_section, "N_RAD", i_rep_section=idesc, &
+                     i_val=n_rad(idesc))
+               CALL section_vals_val_get(descriptor_section, "L_MAX", i_rep_section=idesc, &
+                     i_val=l_max(idesc))
+               CALL section_vals_val_get(descriptor_section, "R_CUTOFF", i_rep_section=idesc, &
+                     r_val=r_cutoff(idesc))
+               CALL section_vals_val_get(descriptor_section, "KERNEL_POW", i_rep_section=idesc, &
+                     i_val=kernel_pow(idesc))
+               CALL section_vals_val_get(descriptor_section, "KERNEL_SIGMA", i_rep_section=idesc, &
+                    r_val=kernel_sigma(idesc))               
+            END DO
+
+            r_cutoff(:) = r_cutoff(:) * prokyon_env%rscale
+            kernel_sigma(:) = kernel_sigma(:) * prokyon_env%rscale
+         
+            ALLOCATE(prokyon_env%descriptor_list(n_descriptors))
+            prokyon_env%descriptor_list(:) = descriptor_list
+         
+            ALLOCATE(prokyon_env%n_rad(n_descriptors))
+            prokyon_env%n_rad(:) = n_rad
+         
+            ALLOCATE(prokyon_env%l_max(n_descriptors))
+            prokyon_env%l_max(:) = l_max
+         
+            ALLOCATE(prokyon_env%r_cutoff(n_descriptors))
+            prokyon_env%r_cutoff(:) = r_cutoff
+         
+            ALLOCATE(prokyon_env%kernel_pow(n_descriptors))
+            prokyon_env%kernel_pow(:) = kernel_pow
+         
+            ALLOCATE(prokyon_env%kernel_sigma(n_descriptors))
+            prokyon_env%kernel_sigma(:) = kernel_sigma
+            
+            pk_success = prokyon_model_initialize( pk_instance );
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to initialize the prokyon model.")
+            END IF
+         END IF
+
+         prokyon_env%n_descriptors = n_descriptors
+
+         
+         IF (output_unit > 0 ) THEN
+            WRITE (output_unit, '(T2,A/)') &
+                 'PROKYON| Succesfully initialized and waiting for trajectory data ... '
+         END IF
+         
+      END IF
+      
+      !-----------------------------------------------------------------------
+      ! Clean up
+      !-----------------------------------------------------------------------
+      IF( ALLOCATED(c_names) ) DEALLOCATE (c_names)
+      IF( ALLOCATED(names) ) DEALLOCATE (names)
+
+      !TODO
+      ! Clean-up after restart?
+      !END IF
+      
+   END SUBROUTINE prokyon_env_init
+
+!! **************************************************************************************************
+!!> \brief Ask prokyon to predict the forces and (optionally) energy
+!!> \brief Prokyon can always refuse by sending use_prokyon_forces = .FALSE.
+!!> \brief If uncertainty is too high, prokyon also sends use_prokyon_forces = .FALSE.
+!!> \param prokyon_env
+!!> \param mlff_energy: predicted energy
+!!> \param use_prokyon_forces ...
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_send_structure(prokyon_env, subsys, sim_step)
+      TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      INTEGER, INTENT(IN)                                 :: sim_step
+      INTEGER                                             :: output_unit, pk_success, &
+                                                             label_len, i
+      TYPE(particle_list_type), POINTER                   :: particles
+      TYPE(cp_subsys_type), POINTER                       :: subsys
+      TYPE(cell_type), POINTER                            :: cell
+      TYPE(cp_logger_type), POINTER                       :: logger
+      TYPE(C_PTR), DIMENSION(:), ALLOCATABLE              :: species_labels
+      CHARACTER(KIND=C_CHAR), POINTER                     :: f_label_ptr(:)
+      CHARACTER(KIND=C_CHAR), ALLOCATABLE, TARGET         :: label_storage(:,:)
+      INTEGER(C_INT), PARAMETER                           :: buffer_length = 100_C_INT      
+      
+
+      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_send_structure'
+
+!   ------------------------------------------------------------------------
+
+      NULLIFY(particles, cell, logger)
+      
+      !prokyon_env%md_step = prokyon_env%md_step + 1
+      prokyon_env%md_step = sim_step
+
+      IF (.NOT. prokyon_env%para_env%is_source()) RETURN
+      
+      logger => cp_get_default_logger()
+      output_unit = cp_logger_get_default_io_unit(logger)
+
+      pk_success = prokyon_next_snapshot( prokyon_env%pk_instance );
+
+      !IF (prokyon_env%md_step == 0 .OR. prokyon_env%do_stress) THEN
+         cell => subsys%cell
+         prokyon_env%cell(:,:) = cell%hmat(:,:) * prokyon_env%rscale
+         pk_success = prokyon_set_cell_vectors( prokyon_env%pk_instance, 9_C_INT, &
+                                                prokyon_env%cell );
+      !END IF
+    
+      particles => prokyon_env%particles
+      CALL pack_subsys_particles(subsys=subsys, r=prokyon_env%coords)
+      prokyon_env%coords(:) = prokyon_env%rscale * prokyon_env%coords(:)
+
+      pk_success = prokyon_send_positions( prokyon_env%pk_instance, particles%n_els * 3, prokyon_env%coords );
+
+      pk_success = prokyon_set_step_number( prokyon_env%pk_instance, prokyon_env%md_step );
+
+      pk_success = prokyon_load_snapshot( prokyon_env%pk_instance );
+
+      IF (prokyon_env%md_step == 0) THEN
+
+         pk_success = prokyon_model_querystatus_int( prokyon_env%pk_instance, &
+                                                      C_CHAR_"Species_Count"//C_NULL_CHAR, &
+                                                      1_C_INT, prokyon_env%n_species)
+         
+         ALLOCATE (species_labels(prokyon_env%n_species))
+         ALLOCATE (label_storage(buffer_length, prokyon_env%n_species))
+         label_storage = C_NULL_CHAR
+         DO i = 1, prokyon_env%n_species
+            species_labels(i) = C_LOC(label_storage(1,i))
+         END DO
+
+         ALLOCATE (prokyon_env%species_labels(prokyon_env%n_species))
+
+         pk_success = prokyon_model_querystatus_stringarray( prokyon_env%pk_instance, &
+                      C_CHAR_"Species_Labels"//C_NULL_CHAR, 1_C_INT, prokyon_env%n_species, &
+                      [buffer_length], species_labels )
+
+         DO i = 1, prokyon_env%n_species
+            CALL C_F_POINTER(species_labels(i), f_label_ptr, [100])
+
+            label_len = 0
+            DO WHILE (f_label_ptr(label_len + 1) /= c_null_char)
+               label_len = label_len + 1
+            END DO
+        
+            READ(f_label_ptr, '(A)') prokyon_env%species_labels(i)
+         END DO
+      END IF
+      
+   END SUBROUTINE prokyon_send_structure
+
+!! **************************************************************************************************
+!!> \brief Ask prokyon to predict the forces and (optionally) energy
+!!> \brief Prokyon can always refuse by sending use_prokyon_forces = .FALSE.
+!!> \param prokyon_env
+!!> \param mlff_energy
+!!> \param use_prokyon_forces ...
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_calc_energy_force(prokyon_env, subsys, mlff_energy, use_prokyon_forces, sim_step)
+      TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      REAL(C_DOUBLE), INTENT(INOUT)                       :: mlff_energy
+      LOGICAL, INTENT(OUT)                                :: use_prokyon_forces
+      TYPE(particle_list_type), POINTER                   :: particles
+      INTEGER(C_INT)                                      :: pk_can_predict
+      INTEGER                                             :: output_unit, pk_success
+      INTEGER, INTENT(IN)                                 :: sim_step
+      TYPE(cell_type), POINTER                            :: cell
+      TYPE(virial_type), POINTER                          :: virial
+      TYPE(cp_subsys_type), POINTER                       :: subsys
+      TYPE(cp_logger_type), POINTER                       :: logger
+      REAL(C_DOUBLE), DIMENSION(:), POINTER               :: pk_stress
+      
+
+      CHARACTER(LEN=*), PARAMETER                        :: routineN = 'prokyon_predict'
+
+!   ------------------------------------------------------------------------
+
+
+      NULLIFY(particles, virial, cell, pk_stress)
+
+      logger => cp_get_default_logger()
+      output_unit = cp_logger_get_default_io_unit(logger)
+
+      ! IF ( prokyon_env%n_skip +1 > prokyon_env%md_step ) THEN
+      !    prokyon_env%use_prokyon_forces = .FALSE.
+      !    use_prokyon_forces = .FALSE.
+      !    IF (output_unit > 0) THEN 
+      !       WRITE (output_unit, '(T2,A)') "PROKYON | skipping frame as requested. "
+      !    END IF
+      !    RETURN
+      ! END IF
+      !TODO print message when frame is skipped
+      
+      use_prokyon_forces = .FALSE.
+      pk_can_predict = 0_C_INT
+      mlff_energy = 0.0_dp
+      
+      IF (prokyon_env%para_env%is_source()) THEN
+      
+         IF (prokyon_env%md_step .ne. sim_step ) THEN
+         CALL cp_abort(__LOCATION__,"Inconsistency detected between number of "//&
+              "MD/optimization steps reported by CP2K and the last value stored "//&
+              "in prokyon.")
+         END IF
+      
+         pk_success = prokyon_receive_can_predict( prokyon_env%pk_instance, pk_can_predict );
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 'Failed to receive "can_predict" signal from Prokyon.')
+         END IF
+
+         IF (pk_can_predict == 1_C_INT) THEN
+   
+            use_prokyon_forces = .TRUE.
+
+            pk_success = prokyon_predict( prokyon_env%pk_instance );
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    'Failed to send predict command to Prokyon.')
+            END IF
+         
+            pk_success = prokyon_receive_predicted_forces( prokyon_env%pk_instance, &
+                                                           prokyon_env%particles%n_els * 3, &
+                                                           prokyon_env%forces );
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    'Failed to receive predicted forces from Prokyon.')
+            END IF
+            
+   
+            IF (prokyon_env%do_energy)  THEN
+               pk_success = prokyon_receive_predicted_energy( prokyon_env%pk_instance, mlff_energy);
+               IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    'Failed to receive predicted energy from Prokyon.')
+            END IF
+            mlff_energy = mlff_energy / cp_unit_from_cp2k(1.0_dp, "kjmol")
+            END IF
+            
+            !TODO make sure returned quantities have cp2k units
+            IF (prokyon_env%do_stress) THEN
+               ALLOCATE(pk_stress(9))
+               pk_stress(:) = 0.0_C_DOUBLE
+
+               !pk_success = prokyon_receive_predicted_stress_tensor( prokyon_env%pk_instance, &
+               !     9_C_INT, prokyon_env%stress_tensor );
+
+               pk_success = prokyon_receive_predicted_stress_tensor( prokyon_env%pk_instance, &
+                    9_C_INT, pk_stress );
+               IF (pk_success /= 0_C_INT) THEN
+                  CALL cp_abort(__LOCATION__, &
+                       'Failed to receive predicted stress tensor from Prokyon.')
+               END IF
+               
+               !prokyon_env%stress_tensor(:, :) = prokyon_env%stress_tensor(:, :) / prokyon_env%sscale
+
+               pk_stress(:) = pk_stress(:) / prokyon_env%sscale
+
+               prokyon_env%stress_tensor = TRANSPOSE(RESHAPE(pk_stress, [3, 3]))
+
+               IF( ASSOCIATED(pk_stress) ) DEALLOCATE(pk_stress)
+            END IF
+      
+         END IF
+
+         IF (prokyon_env%md_step > 0) CALL prokyon_print_status(prokyon_env, train=.FALSE., &
+              can_predict=use_prokyon_forces)
+
+      END IF
+
+      CALL prokyon_env%para_env%bcast(use_prokyon_forces)
+      IF (use_prokyon_forces) THEN
+         CALL prokyon_env%para_env%bcast(prokyon_env%forces)
+         CALL prokyon_env%para_env%bcast(mlff_energy)
+         IF (prokyon_env%do_stress) THEN
+            CALL prokyon_env%para_env%bcast(prokyon_env%stress_tensor)
+            CALL cp_subsys_get(subsys, virial=virial)
+            IF (virial%pv_availability) THEN
+               !zero_virial(virial, reset=.TRUE.)
+               cell => subsys%cell
+               virial%pv_virial(:, :) = prokyon_env%stress_tensor(:, :) * cell%deth
+            END IF
+         END IF
+         CALL unpack_subsys_particles(subsys=subsys, f=prokyon_env%forces, &
+              fscale=1.0_dp/prokyon_env%fscale)
+      END IF
+      
+      prokyon_env%use_prokyon_forces = use_prokyon_forces
+
+   END SUBROUTINE prokyon_calc_energy_force
+
+!! **************************************************************************************************
+!!> \brief Send training set to prokyon
+!!> \param prokyon_env
+!!> \param energy
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_add_structure(prokyon_env, subsys, cp_energy)
+      TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      REAL(KIND=dp), OPTIONAL, INTENT(IN)                 :: cp_energy
+      INTEGER                                             :: output_unit, pk_success
+      TYPE(cp_subsys_type), POINTER                       :: subsys
+      TYPE(particle_list_type), POINTER                   :: particles
+      TYPE(virial_type), POINTER                          :: virial
+      TYPE(cell_type), POINTER                            :: cell      
+      INTEGER(C_INT), DIMENSION(:), ALLOCATABLE, TARGET   :: local_array
+      !TYPE(prokyon_kernel_status_type), TARGET            :: kernel_status
+      TYPE(cp_logger_type), POINTER                       :: logger
+
+      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_add_structure'
+
+!   ------------------------------------------------------------------------
+
+      prokyon_env%last_qm_step = prokyon_env%md_step
+      
+      IF (.NOT. prokyon_env%para_env%is_source()) RETURN
+      
+      NULLIFY(virial, particles, logger)
+
+      particles => prokyon_env%particles
+
+      CALL pack_subsys_particles(subsys=subsys, f=prokyon_env%forces)
+      prokyon_env%forces(:) = prokyon_env%fscale * prokyon_env%forces(:)
+
+      pk_success = prokyon_send_ref_forces( prokyon_env%pk_instance, &
+           particles%n_els * 3, prokyon_env%forces );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to send reference forces to Prokyon.')
+      END IF
+
+      IF (PRESENT(cp_energy)) THEN
+         pk_success = prokyon_send_ref_energy( prokyon_env%pk_instance, &
+              cp_unit_from_cp2k(cp_energy, "kjmol"));
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 'Failed to send reference energy to Prokyon.')
+         END IF
+      END IF
+
+      !TODO
+      ! create prokyon_env%cell => subsys%cell
+
+      !transposed in prokyon
+      If (prokyon_env%do_stress) THEN
+         CALL cp_subsys_get(subsys, virial=virial)
+         IF (virial%pv_availability) THEN
+            cell => subsys%cell
+            prokyon_env%stress_tensor(:, :) = virial%pv_virial(:, :)/cell%deth * prokyon_env%sscale
+            pk_success = prokyon_send_ref_stress_tensor( prokyon_env%pk_instance, &
+                 9_C_INT, prokyon_env%stress_tensor);
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                 'Failed to send reference stress tensor to Prokyon.')
+            END IF
+         END IF
+      END IF
+
+      pk_success = prokyon_train_on_snapshot( prokyon_env%pk_instance );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Prokyon failed to train on snapshot.')
+      END IF
+      
+      !make this a proper error-checking function
+      !IF (pk_success .ne. 0) CALL cp_abort(__LOCATION__,"Prokyon library returned an error while "//&
+      !     "attempting to add a structure.")
+
+      CALL prokyon_print_status(prokyon_env, train=.TRUE.)
+      
+    END SUBROUTINE prokyon_add_structure
+
+!! **************************************************************************************************
+!!> \brief Print runtime stats from prokyon
+!!> \param prokyon_env
+!!> \param train whether the last frame was used for training
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_print_status(prokyon_env, train, can_predict)
+      TYPE(prokyon_env_type), POINTER                      :: prokyon_env
+      TYPE(prokyon_kernel_status_type), TARGET             :: kernel_status
+      INTEGER(C_INT), DIMENSION(:), ALLOCATABLE, TARGET    :: local_array
+      INTEGER(C_INT), DIMENSION(:), POINTER                :: n_envs
+      CHARACTER(LEN=7)                                     :: mem_unit
+      TYPE(cp_logger_type), POINTER                        :: logger
+      INTEGER                                              :: iparticle, i, j, output_unit, &
+                                                              pk_success, i_species
+      LOGICAL                                              :: train
+      LOGICAL, OPTIONAL                                    :: can_predict
+      
+      CHARACTER(LEN=*), PARAMETER                          :: routineN = 'prokyon_print_status'
+      
+!   ------------------------------------------------------------------------
+
+      IF (.NOT. prokyon_env%para_env%is_source()) RETURN
+      
+      NULLIFY(logger, n_envs)
+      !TODO store nenvs so we don't need to query it for prediciton steps
+      
+      !ALLOCATE(local_array(prokyon_env%n_species))
+      ALLOCATE(n_envs(prokyon_env%n_species))
+      !local_array = 0
+      !kernel_status%n_envs = C_LOC(local_array)
+      !CPASSERT(C_ASSOCIATED(kernel_status%n_envs))
+
+      pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"t_load"//C_NULL_CHAR, 1, kernel_status%t_load)
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+
+      
+      IF (train) THEN
+         pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"t_train"//C_NULL_CHAR, 1, kernel_status%t_train)
+      ELSE
+         pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"t_predict"//C_NULL_CHAR, 1, kernel_status%t_predict)
+      END IF
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+
+      pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"memory_max"//C_NULL_CHAR, 1, kernel_status%memory)
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+      
+      pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"unc_maxloc"//C_NULL_CHAR, 1, kernel_status%maxloc )
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+      
+      pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"err_mae"//C_NULL_CHAR, 1, kernel_status%mae)
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+      
+      pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"err_rmse"//C_NULL_CHAR, 1, kernel_status%rmse)
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+      
+      pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"err_max"//C_NULL_CHAR, 1, kernel_status%maxe)
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              'Failed to querry current status data from prokyon.')
+      END IF
+
+      
+      IF (kernel_status%memory > 1024.0*1024.0*1024.0*2.0) THEN
+         mem_unit = "[GiB]"
+         kernel_status%memory = kernel_status%memory /1024.0/1024.0/1024.0
+      ELSE IF (kernel_status%memory > 1024.0*1024.0*2.0) THEN
+         mem_unit = "[MiB]"
+         kernel_status%memory = kernel_status%memory /1024.0/1024.0
+      ELSE IF (kernel_status%memory > 1024.0*2.0) THEN
+         mem_unit = "[KiB]"
+         kernel_status%memory = kernel_status%memory /1024.0
+      ELSE
+         mem_unit = "[Bytes]"
+      END IF
+
+      logger => cp_get_default_logger()
+      output_unit = cp_logger_get_default_io_unit(logger)
+
+      IF (output_unit > 0) THEN
+
+         WRITE (output_unit, '(/,T2,A)') &
+            'PROKYON| ---------------------------------------------------------------------'
+
+         IF (train) THEN
+            WRITE (output_unit, '(T2,A)') &
+               'PROKYON|                  -- Training structure --  '
+         ELSE
+            WRITE (output_unit, '(T2,A)') &
+               'PROKYON|                 -- Predicting structure --  '
+         END IF
+
+         WRITE (output_unit, '(T2,A,T71,I10)') &
+            'PROKYON| Step number', prokyon_env%md_step
+
+         WRITE (output_unit, '(T2,A,T71,F10.2)') &
+            'PROKYON| Structure loading time [s]', kernel_status%t_load
+
+         IF (train) THEN
+            WRITE (output_unit, '(T2,A,T71,F10.2)') &
+               'PROKYON| Training time [s]', kernel_status%t_train
+         ELSE
+            WRITE (output_unit, '(T2,A,T71,F10.2)') &
+               'PROKYON| Prediction time [s]', kernel_status%t_predict
+         END IF
+
+         WRITE (output_unit, '(T2,A,A,T71,F10.2)') &
+            'PROKYON| Total Memory ',TRIM(mem_unit),kernel_status%memory
+
+         DO i = 1, prokyon_env%n_descriptors
+
+            pk_success = prokyon_model_querystatus_intarray( prokyon_env%pk_instance, &
+                 C_CHAR_"Env_Count"//C_NULL_CHAR, i-1, prokyon_env%n_species, &
+                 n_envs )
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    'Failed to querry current status data from prokyon.')
+            END IF
+
+            
+            WRITE (output_unit, '(T2,A,T17,I3,A)') 'PROKYON| Kernel', i, ":"
+            
+            WRITE (output_unit, '(T2,A)') &
+               'PROKYON|   - Number of environments per species: '
+               
+            WRITE (output_unit, '(T2,A)', ADVANCE="NO") &
+                 'PROKYON|       '
+            
+            DO i_species = 1 , prokyon_env%n_species
+
+               WRITE (output_unit, '(A,I0)', ADVANCE="NO") &
+                      TRIM(prokyon_env%species_labels(i_species))//": ",&
+                      n_envs(i_species)
+                      
+               IF (i_species < prokyon_env%n_species) THEN
+                  WRITE (output_unit, '(A)', ADVANCE="NO") ", "
+               ELSE
+                  WRITE (output_unit, '(A)') ""
+               END IF
+               
+            END DO
+            
+         END DO
+         IF ( train ) THEN
+            WRITE (output_unit, '(T2,A)') &
+               'PROKYON| Force error [kjmol/angstrom]:'
+            WRITE (output_unit, '(T2,A,T61,E20.12)') &
+               'PROKYON|   - MAE', kernel_status%mae
+            WRITE (output_unit, '(T2,A,T61,E20.12)') &
+               'PROKYON|   - RMSE', kernel_status%rmse
+            WRITE (output_unit, '(T2,A,T61,E20.12)') &
+               'PROKYON|   - Max', kernel_status%maxe
+         END IF
+
+         IF ( .NOT. train ) THEN
+            WRITE (output_unit, '(T2,A)', ADVANCE="NO") 'PROKYON| Prokyon can predict?'
+            IF (can_predict) THEN
+               WRITE (output_unit, '(T48,A)')  'YES'
+            ELSE
+               WRITE (output_unit, '(T49,A)')  'NO'
+               WRITE (output_unit, '(T2,A)')  'PROKYON|         ******** Falling back'//&
+                    ' to training from CP2K ********'
+            END IF
+         END IF
+         WRITE (output_unit, '(T2,A)') &
+            'PROKYON| ---------------------------------------------------------------------'
+      END IF
+
+   END SUBROUTINE prokyon_print_status
+
+
+!! **************************************************************************************************
+!!> \brief Clean up and send exit signal to prokyon
+!!> \param prokyon_env
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_env_release(prokyon_env)
+     TYPE(prokyon_env_type), POINTER                      :: prokyon_env
+     INTEGER                                              :: pk_success
+     CHARACTER(LEN=*), PARAMETER                          :: routineN = 'prokyon_release'
+      
+!   ------------------------------------------------------------------------
+
+     IF (.NOT. ASSOCIATED(prokyon_env)) RETURN
+     
+     
+     IF (prokyon_env%para_env%is_source()) THEN
+        pk_success = prokyon_destroy_instance( prokyon_env%pk_instance );
+        IF (pk_success /= 0_C_INT) THEN
+           CALL cp_warn(__LOCATION__, 'Failed to destroy the prokyon instance')
+        END IF
+        
+        pk_success = prokyon_finalize();
+        IF (pk_success /= 0_C_INT) THEN
+           CALL cp_warn(__LOCATION__, &
+                'Failed to properly finalize the prokyon instance')
+        END IF
+     END IF
+     
+     CALL mp_para_env_release(prokyon_env%para_env)
+      
+     IF (ASSOCIATED(prokyon_env)) THEN
+        IF (ASSOCIATED(prokyon_env%coords)) THEN
+           DEALLOCATE (prokyon_env%coords)
+        END IF
+        IF (ASSOCIATED(prokyon_env%forces)) THEN
+           DEALLOCATE (prokyon_env%forces)
+        END IF
+        IF (ASSOCIATED(prokyon_env%uncertainty)) THEN
+           DEALLOCATE (prokyon_env%uncertainty)
+        END IF
+        IF (ALLOCATED(prokyon_env%descriptor_list)) DEALLOCATE (prokyon_env%descriptor_list)
+        IF (ALLOCATED(prokyon_env%n_rad)) DEALLOCATE (prokyon_env%n_rad)
+        IF (ALLOCATED(prokyon_env%l_max)) DEALLOCATE (prokyon_env%l_max)
+        IF (ALLOCATED(prokyon_env%r_cutoff))DEALLOCATE (prokyon_env%r_cutoff)
+        IF (ALLOCATED(prokyon_env%kernel_pow)) DEALLOCATE (prokyon_env%kernel_pow)
+        IF (ALLOCATED(prokyon_env%kernel_sigma)) DEALLOCATE (prokyon_env%kernel_sigma)
+        IF (ALLOCATED(prokyon_env%species_labels)) DEALLOCATE (prokyon_env%species_labels)
+     END IF
+     
+   END SUBROUTINE prokyon_env_release
+    
+    
+! **************************************************************************************************
+!> \brief Get force from a force_type  variable.
+!> \param force Input force, dimension (3,natom)
+!> \param qs_force The force type variable to be used
+!> \param forcetype ...
+!> \param atomic_kind_set ...
+! **************************************************************************************************
+   SUBROUTINE qs_force_to_array(force, qs_force, atomic_kind_set)
+
+      REAL(KIND=dp), DIMENSION(:, :), INTENT(INOUT)      :: force
+      TYPE(qs_force_type), DIMENSION(:), POINTER         :: qs_force
+      TYPE(atomic_kind_type), DIMENSION(:), POINTER      :: atomic_kind_set
+
+      INTEGER                                            :: ia, iatom, ikind, natom_kind
+      TYPE(atomic_kind_type), POINTER                    :: atomic_kind
+
+!   ------------------------------------------------------------------------
+
+    DO ikind = 1, SIZE(atomic_kind_set, 1)
+       atomic_kind => atomic_kind_set(ikind)
+       CALL get_atomic_kind(atomic_kind=atomic_kind, natom=natom_kind)
+       DO ia = 1, natom_kind
+          iatom = atomic_kind%atom_list(ia)
+          force(:, iatom) = qs_force(ikind)%total(:, ia)
+       END DO
+    END DO
+
+!~       DO iparticle = 1, particles%n_els
+!~          !prokyon_env%coords((iparticle-1)*3+1:(iparticle-1)*3+3) = &
+!~           !                                 particles%els(iparticle)%r(1:3)*rconv
+!~          prokyon_env%forces((iparticle-1)*3+1:(iparticle-1)*3+3) = &
+!~                                            particles%els(iparticle)%f(1:3)!*fconv
+!~       END DO    
+
+   END SUBROUTINE qs_force_to_array
+
+!~ ! **************************************************************************************************
+!~ !> \brief Get species labels from prokyon
+!~ !> \param 
+!~ !> \param 
+!~ ! **************************************************************************************************
+
+!~    subroutine cp_prokyon_labels(c_array, n_species) bind(C, name="cp_prokyon_labels")
+!~         integer(c_int), value, intent(in) :: n_species
+!~         type(c_ptr), intent(in) :: c_array(n_species)
+!~         character(len=:), allocatable :: f_str
+!~         character(kind=c_char), pointer :: array_ptr(:)
+!~         integer :: length        
+
+!~         integer :: i
+!~         character(len=:), allocatable :: f_string
+
+!~         do i = 1, n_species
+!~             call c_f_pointer(c_array(i), array_ptr, [10])
+!~         length = 1
+!~         do
+!~             if (array_ptr(length) == c_null_char) exit
+!~             length = length + 1
+!~         end do
+!~         length = length - 1 
+!~          allocate(character(len=length) :: f_str)
+!~          if (length > 0) then
+!~                f_str = transfer(array_ptr(1:length), f_str)
+!~          end if
+            
+!~          print *, "Fortran received [", i, "]: ", f_str
+!~         end do
+!~     end subroutine cp_prokyon_labels
+
+!! **************************************************************************************************
+!!> \brief Flatten a 3*natoms array to 1D
+!!> \param array of particles
+!!> \param 1D array of doubles
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+!~    SUBROUTINE flatten_array(particles, coords)
+!~       TYPE(particle_list_type), POINTER                   :: particles
+!~       INTEGER                                             :: iparticle
+!~       REAL(kind=dp), DIMENSION(:), INTENT(IN), POINTER    :: coords
+
+
+!~       DO iparticle = 1, prokyon_env%natoms
+!~          prokyon_env%coords((iparticle-1)*3+1:(iparticle-1)*3+3) = &
+!~                                            prokyon_env%particles%els(iparticle)%r(1:3)*rconv
+!~          prokyon_env%forces((iparticle-1)*3+1:(iparticle-1)*3+3) = &
+!~                                            prokyon_env%particles%els(iparticle)%f(1:3)!*fconv
+!~       END DO
+!~    END SUBROUTINE flatten_array
+
+!! **************************************************************************************************
+!!> \brief Print Prokyon header
+!!> \param 
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+SUBROUTINE prokyon_print_banner()
+      INTEGER                                            :: output_unit
+      TYPE(cp_logger_type), POINTER                      :: logger      
+      CHARACTER(LEN=*), PARAMETER                        :: routineN = 'prokyon_print_header'
+
+      logger => cp_get_default_logger()
+      output_unit = cp_logger_get_default_io_unit(logger)
+
+      IF (output_unit > 0) THEN
+         WRITE (output_unit, '(T8,A)') "  "
+         WRITE (output_unit, '(T8,A)') "  "
+         WRITE (output_unit, '(T8,A)') "  "
+         WRITE (output_unit, '(T8,A)') '##################################################################' 
+         WRITE (output_unit, '(T8,A)') '##       ______               _                                 ##' 
+         WRITE (output_unit, '(T8,A)') '##       | ___ \             | |                                ##' 
+         WRITE (output_unit, '(T8,A)') '##       | |_/ / _ __   ___  | | __ _   _   ___   _ __          ##' 
+         WRITE (output_unit, '(T8,A)') '##       |  __/ |  __| / _ \ | |/ /| | | | / _ \ |  _ \         ##' 
+         WRITE (output_unit, '(T8,A)') '##       | |    | |   | (_) ||   < | |_| || (_) || | | |        ##' 
+         WRITE (output_unit, '(T8,A)') '##       |_|    |_|    \___/ |_|\_\ \__, | \___/ |_| |_|        ##' 
+         WRITE (output_unit, '(T8,A)') '##                                   __/ |                      ##' 
+         WRITE (output_unit, '(T8,A)') '##    On-the-fly machine learning   |___/                       ##' 
+         WRITE (output_unit, '(T8,A)') '##        force field library                                   ##' 
+         WRITE (output_unit, '(T8,A)') '##                                                              ##' 
+         WRITE (output_unit, '(T8,A)') '##    https://prokyon-lib.org/                                  ##' 
+         WRITE (output_unit, '(T8,A)') '##                                                              ##' 
+         WRITE (output_unit, '(T8,A)') '##    (c) Hossam Elgabarty, Omid Shayestehpour, Martin Brehm    ##' 
+         WRITE (output_unit, '(T8,A)') '##        2024 - 2026                                           ##' 
+         WRITE (output_unit, '(T8,A)') '##        Paderborn University, Germany                         ##' 
+         WRITE (output_unit, '(T8,A)') '##                                                              ##' 
+         WRITE (output_unit, '(T8,A)') '##    Free software, licensed under GNU L-GPL v3                ##' 
+         WRITE (output_unit, '(T8,A)') '##                                                              ##' 
+         WRITE (output_unit, '(T8,A)') '##################################################################'
+         WRITE (output_unit, '(T8,A)') "  "         
+      END IF
+
+END SUBROUTINE prokyon_print_banner
+
+! **************************************************************************************************
+!> \brief Calculate isolated, spherically averaged atomic reference
+!>        energies for all Quickstep atomic kinds.
+!>
+!> \param qs_env          Quickstep environment
+!> \param atomic_energies Atomic reference energies [Ha], indexed by kind
+!> \param e_offset        Optional sum of atomic reference energies [Ha]
+!> \param iunit           Optional output unit
+! **************************************************************************************************
+   SUBROUTINE compute_element_atomic_energies(qs_env, atomic_energies, e_offset, iunit, converged)
+
+      TYPE(qs_environment_type), INTENT(IN)              :: qs_env
+      REAL(KIND=dp), DIMENSION(:), ALLOCATABLE, &
+         INTENT(OUT)                                     :: atomic_energies
+      REAL(KIND=dp), OPTIONAL, INTENT(OUT)               :: e_offset
+      INTEGER, OPTIONAL, INTENT(IN)                      :: iunit
+
+      INTEGER                                            :: ikind, nkind, iw, natom_kind, i
+      REAL(KIND=dp)                                      :: e_sum
+
+      LOGICAL                                            :: converged, unsup_explicit
+
+      TYPE(atomic_kind_type), DIMENSION(:), POINTER      :: atomic_kind_set
+      TYPE(qs_kind_type), DIMENSION(:), POINTER          :: qs_kind_set
+      TYPE(section_vals_type), POINTER                   :: input, xc_section ,&
+                                                            unsup_section, &
+                                                            xc_section_atom
+      CHARACTER(len=19), DIMENSION(4), PARAMETER         :: unsupported_subsec = [ &
+            character(len=19) :: &
+            'ADIABATIC_RESCALING', &
+            'VDW_POTENTIAL',       &
+            'XC_POTENTIAL',        &
+            'WF_CORRELATION'       &
+        ]
+
+!   ------------------------------------------------------------------------
+
+      NULLIFY (atomic_kind_set, qs_kind_set, input, xc_section, &
+           xc_section_atom, unsup_section)
+
+      ! unsupported_subs = [character(len=19) :: &
+      !       'ADIABATIC_RESCALING', &
+      !       'VDW_POTENTIAL',       &
+      !       'XC_POTENTIAL',        &
+      !       'WF_CORRELATION'       &
+      !   ]
+
+      iw = -1
+      IF (PRESENT(iunit)) iw = iunit
+
+      e_sum = 0.0_dp
+
+      IF (PRESENT(e_offset)) e_offset = 0.0_dp
+
+      CALL get_qs_env(qs_env=qs_env, &
+                      atomic_kind_set=atomic_kind_set, &
+                      qs_kind_set=qs_kind_set, &
+                      input=input)
+
+      CPASSERT(ASSOCIATED(atomic_kind_set))
+      CPASSERT(ASSOCIATED(qs_kind_set))
+      CPASSERT(ASSOCIATED(input))
+
+      nkind = SIZE(atomic_kind_set)
+
+      CPASSERT(SIZE(qs_kind_set) == nkind)
+
+      !SELECT CASE (TRIM(input%section%name))
+
+      !CASE ("FORCE_EVAL")
+
+         xc_section => section_vals_get_subs_vals(input, "DFT%XC")
+
+      !CASE ("DFT")
+
+       !  xc_section => section_vals_get_subs_vals(input, "XC")
+
+      !CASE ("XC")
+
+       !  xc_section => input
+
+      !CASE DEFAULT
+
+       !  xc_section => section_vals_get_subs_vals(input, &
+       !                                           "FORCE_EVAL%DFT%XC", &
+       !                                           can_return_null=.TRUE.)
+
+      !END SELECT
+
+      IF (.NOT. ASSOCIATED(xc_section)) THEN
+         CALL cp_abort(__LOCATION__, &
+                       "Unable to determine XC section for atomic reference energies.")
+      END IF
+
+      ALLOCATE (atomic_energies(nkind))
+
+      atomic_energies(:) = 0.0_dp
+
+      IF (iw > 0) THEN
+
+         WRITE (iw, '(/,T2,A)') &
+            "PROKYON| Atomic reference energies"
+
+         WRITE (iw, '(T2,A)') &
+            "PROKYON| ---------------------------------------------------------------"
+
+         WRITE (iw, '(T2,A)') &
+            "PROKYON| Kind          Element     N_atoms               E_atom [Ha]"
+
+      END IF
+
+      CALL section_vals_duplicate(xc_section, xc_section_atom)
+      DO i = 1, size(unsupported_subsec)
+         unsup_section => section_vals_get_subs_vals(xc_section_atom, &
+                                                   TRIM(unsupported_subsec(i)))
+         unsup_explicit = .FALSE.
+         IF (ASSOCIATED(unsup_section)) THEN
+            CALL section_vals_get(unsup_section, explicit=unsup_explicit)
+            IF (unsup_explicit) THEN
+               CALL section_vals_remove_values(unsup_section)
+            END IF
+         END IF
+      END DO
+         
+
+       !vdw_section => section_vals_get_subs_vals(xc_section, "VDW_POTENTIAL")
+!~          CALL section_vals_get(vdw_section, explicit=vdw_explicit)
+!~          IF (vdw_explicit) THEN
+!~             CALL section_vals_val_set(vdw_section, "_SECTION_PARAMETERS_", &
+!~                                        l_val = .FALSE.)
+!~          END IF
+!~       END IF
+
+      DO ikind = 1, nkind
+
+         natom_kind = qs_kind_set(ikind)%natom
+
+         CPASSERT(natom_kind >= 0)
+
+         CALL calculate_atomic_energy( &
+            atomic_kind=atomic_kind_set(ikind), &
+            qs_kind=qs_kind_set(ikind), &
+            etot=atomic_energies(ikind), &
+            iunit=-1, &
+            xc_section=xc_section_atom, &
+            converged=converged)
+
+         IF (converged) THEN
+            e_sum = e_sum + REAL(natom_kind, dp)*atomic_energies(ikind)
+         ELSE
+            e_sum = 0.0_dp
+            IF (PRESENT(e_offset)) e_offset = e_sum
+               IF (iw > 0) THEN
+                  WRITE (iw, '(T2,A)') &
+                  "PROKYON| Atomic code did not converge, proceeding without reference energies"
+         END IF
+            RETURN
+         END IF
+         
+
+         IF (iw > 0) THEN
+
+            WRITE (iw, '(T2,A,T11,A,T25,A,T34,I8,T46,F25.12)') &
+               "PROKYON|", &
+               TRIM(qs_kind_set(ikind)%name), &
+               qs_kind_set(ikind)%element_symbol, &
+               natom_kind, &
+               atomic_energies(ikind)
+
+         END IF
+
+      END DO
+
+      !IF (vdw_explicit) THEN
+         CALL section_vals_release(xc_section_atom)
+!~          CALL section_vals_val_set(vdw_section, "_SECTION_PARAMETERS_", &
+!~                              l_val = .TRUE.)
+      !END IF
+
+      IF (PRESENT(e_offset)) e_offset = e_sum
+
+      IF (iw > 0) THEN
+
+         WRITE (iw, '(T2,A)') &
+            "PROKYON| ---------------------------------------------------------------"
+
+         WRITE (iw, '(T2,A,T46,F25.12,/)') &
+            "PROKYON| Total atomic energy [Ha]", e_sum
+
+      END IF
+
+   END SUBROUTINE compute_element_atomic_energies
+
+! **************************************************************************************************
+!> \brief Calculate the isolated, spin-restricted, spherically averaged
+!>        atomic total energy for a given Quickstep atomic kind.
+!>
+!>        Uses the orbital basis set and pseudopotential of the QS kind.
+!>        Artificial atomic confinement is disabled.
+!>
+!> \param atomic_kind Atomic kind
+!> \param qs_kind     Corresponding Quickstep kind
+!> \param etot        Atomic reference energy [Ha]
+!> \param iunit       Optional output unit for atomic SCF information
+!> \param xc_section  Exchange-correlation input section
+! **************************************************************************************************
+   SUBROUTINE calculate_atomic_energy(atomic_kind, qs_kind, etot, iunit, xc_section, converged)
+
+      USE atom_kind_orbitals, ONLY: calculate_atomic_orbitals
+      USE basis_set_types, ONLY: gto_basis_set_type
+      USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite
+
+      TYPE(atomic_kind_type), INTENT(IN)                 :: atomic_kind
+      TYPE(qs_kind_type), INTENT(IN)                     :: qs_kind
+      REAL(KIND=dp), INTENT(OUT)                         :: etot
+      INTEGER, INTENT(IN), OPTIONAL                      :: iunit
+      TYPE(section_vals_type), POINTER                   :: xc_section
+
+      INTEGER                                            :: iw
+      LOGICAL                                            :: ghost, floating
+      LOGICAL, INTENT(OUT)                               :: converged
+      TYPE(gto_basis_set_type), POINTER                  :: orb_basis_set
+
+!   ------------------------------------------------------------------------
+
+      etot = 0.0_dp
+
+      iw = -1
+      IF (PRESENT(iunit)) iw = iunit
+
+      CALL get_qs_kind(qs_kind, ghost=ghost, floating=floating)
+
+      IF (ghost .OR. floating) RETURN
+
+      IF (.NOT. ASSOCIATED(xc_section)) THEN
+         CALL cp_abort(__LOCATION__, &
+                       "Atomic reference calculation requires an XC section.")
+      END IF
+
+      IF (ASSOCIATED(qs_kind%se_parameter) .OR. &
+          ASSOCIATED(qs_kind%dftb_parameter) .OR. &
+          ASSOCIATED(qs_kind%xtb_parameter) .OR. &
+          ASSOCIATED(qs_kind%cneo_potential) .OR. &
+          ASSOCIATED(qs_kind%upf_potential)) THEN
+
+         CALL cp_abort(__LOCATION__, &
+                       "Unsupported atomic reference calculation for kind "// &
+                       TRIM(qs_kind%name))
+
+      END IF
+
+      NULLIFY (orb_basis_set)
+
+      CALL get_qs_kind(qs_kind, basis_set=orb_basis_set)
+
+      IF (.NOT. ASSOCIATED(orb_basis_set)) THEN
+         CALL cp_abort(__LOCATION__, &
+                       "No orbital basis set for atomic kind "// &
+                       TRIM(qs_kind%name))
+      END IF
+
+      IF (.NOT. (ASSOCIATED(qs_kind%all_potential) .OR. &
+                 ASSOCIATED(qs_kind%gth_potential) .OR. &
+                 ASSOCIATED(qs_kind%sgp_potential))) THEN
+
+         CALL cp_abort(__LOCATION__, &
+                       "No supported atomic potential for kind "// &
+                       TRIM(qs_kind%name))
+
+      END IF
+
+      CALL calculate_atomic_orbitals( &
+         atomic_kind=atomic_kind, &
+         qs_kind=qs_kind, &
+         iunit=iw, &
+         confine=.FALSE., &
+         xc_section=xc_section, &
+         force_rks=.TRUE., &
+         etot=etot, &
+         converged=converged)
+
+      !TODO accept non-converged values, just do not return a reference energy to prokyon
+!~       IF (.NOT. converged) THEN
+!~          CALL cp_abort(__LOCATION__, &
+!~                        "Atomic reference SCF did not converge for kind "// &
+!~                        TRIM(qs_kind%name))
+!~       END IF
+
+      IF (.NOT. ieee_is_finite(etot)) THEN
+         converged = .FALSE.
+!~          CALL cp_abort(__LOCATION__, &
+!~                        "Non-finite atomic reference energy for kind "// &
+!~                        TRIM(qs_kind%name))
+      END IF
+
+   END SUBROUTINE calculate_atomic_energy
+
+!! **************************************************************************************************
+!!> \brief Pass an integer parameter to prokyon
+!!> \param prokyon_instance
+!!> \param mlff input section
+!!> \param parameter name
+!!> \param parameter value
+!!> \param Optional: pointer to corresponding prokyon_env object to store the value locally
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_set_param_int(pk_instance, mlff_section, name, pk_env)
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      CHARACTER(LEN=*), INTENT(IN)                           :: name
+      INTEGER, INTENT(IN)                                    :: pk_instance
+      INTEGER(C_INT)                                         :: value, pk_success
+      LOGICAL                                                :: explicit
+      INTEGER, INTENT(OUT), OPTIONAL                         :: pk_env
+      CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_set_param_int'
+!   ------------------------------------------------------------------------
+
+      value = 0_int_4
+
+      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
+      
+      IF(explicit) THEN
+      
+            CALL section_vals_val_get(mlff_section, TRIM(name), i_val=value)
+            
+            pk_success = prokyon_model_setparameter_int( pk_instance, TRIM(name), value)
+
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set parameter "//TRIM(name))
+            END IF
+
+            IF(PRESENT(pk_env)) pk_env=value
+            
+      END IF
+         
+   END SUBROUTINE prokyon_set_param_int
+
+
+!! **************************************************************************************************
+!!> \brief Pass a logical parameter to prokyon
+!!> \param prokyon_instance
+!!> \param mlff input section
+!!> \param parameter name
+!!> \param parameter value
+!!> \param Optional: pointer to corresponding prokyon_env object to store the value locally
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_set_param_bool(pk_instance, mlff_section, name, pk_env)
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      CHARACTER(LEN=*), INTENT(IN)                           :: name
+      INTEGER, INTENT(IN)                                    :: pk_instance
+      INTEGER(C_INT)                                         :: pk_success, value_c
+      LOGICAL                                                :: value, explicit
+      LOGICAL, INTENT(OUT), OPTIONAL                         :: pk_env
+      CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_set_param_bool'
+!   ------------------------------------------------------------------------
+
+      value = .FALSE.
+      value_c = 0_C_INT
+
+      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
+      
+      IF(explicit) THEN
+      
+            CALL section_vals_val_get(mlff_section, TRIM(name), l_val=value)
+
+            IF (value) value_c = 1_C_INT
+            
+            pk_success = prokyon_model_setparameter_bool( pk_instance, TRIM(name), value_c )
+
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set parameter "//TRIM(name))
+            END IF
+
+            IF(PRESENT(pk_env)) pk_env=value
+            
+      END IF
+
+   END SUBROUTINE prokyon_set_param_bool
+
+
+!! **************************************************************************************************
+!!> \brief Pass a floating point parameter to prokyon
+!!> \param prokyon_instance
+!!> \param mlff input section
+!!> \param parameter name
+!!> \param parameter value
+!!> \param Optional: pointer to corresponding prokyon_env object to store the value locally
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_set_param_real(pk_instance, mlff_section, name, pk_env, scale)
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      CHARACTER(LEN=*), INTENT(IN)                           :: name
+      INTEGER, INTENT(IN)                                    :: pk_instance
+      INTEGER(C_INT)                                         :: pk_success
+      REAL(C_DOUBLE)                                         :: value_c
+      REAL(KIND=DP)                                          :: value
+      REAL(KIND=DP), OPTIONAL                                :: scale
+      LOGICAL                                                :: explicit
+      REAL(KIND=DP), INTENT(OUT), OPTIONAL                   :: pk_env
+      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_set_param_real'
+!   ------------------------------------------------------------------------
+
+      value = 0.0_dp
+      value_c = 0.0_C_DOUBLE
+
+      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
+      
+      IF(explicit) THEN
+      
+            CALL section_vals_val_get(mlff_section, TRIM(name), r_val=value)
+
+            value_c = REAL(value, C_DOUBLE) * scale
+            
+            pk_success = prokyon_model_setparameter_real( pk_instance, TRIM(name), value_c )
+
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set parameter "//TRIM(name))
+            END IF
+
+            IF(PRESENT(pk_env)) pk_env=value
+            
+      END IF
+
+   END SUBROUTINE prokyon_set_param_real
+
+!! **************************************************************************************************
+!!> \brief Pass a string parameter to prokyon
+!!> \param prokyon_instance
+!!> \param mlff input section
+!!> \param parameter name
+!!> \param parameter value
+!!> \param Optional: pointer to corresponding prokyon_env object to store the value locally
+!!> \author Hossam Elgabarty
+!! **************************************************************************************************
+   SUBROUTINE prokyon_set_param_string(pk_instance, mlff_section, name)
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      CHARACTER(LEN=*), INTENT(IN)                           :: name
+      INTEGER, INTENT(IN)                                    :: pk_instance
+      INTEGER(C_INT)                                         :: pk_success
+      !REAL(C_DOUBLE)                                         :: value_c
+      CHARACTER(LEN=:), ALLOCATABLE                          :: value
+      LOGICAL                                                :: explicit
+      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_set_param_string'
+!   ------------------------------------------------------------------------
+
+      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
+      
+      IF(explicit) THEN
+      
+            CALL section_vals_val_get(mlff_section, TRIM(name), c_val=value)
+
+            pk_success = prokyon_model_setparameter_string( pk_instance, TRIM(name), &
+                 TRIM(value)//C_NULL_CHAR )
+
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set parameter "//TRIM(name))
+            END IF
+            
+      END IF
+
+   END SUBROUTINE prokyon_set_param_string
+   
+END MODULE prokyon_control_methods
