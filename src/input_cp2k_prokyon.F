@@ -98,7 +98,10 @@ CONTAINS
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="PREDICT_STRESS", &
-                          description="Use the ML model to predict the stress tensor.", &
+                          description="Use the ML model to predict the stress tensor. Required if "//&
+                                      "STRESS_TENSOR is ANALYTICAL, for example in NPT or "//&
+                                      "CELL_OPT runs. The cell has to be periodic in all three "//&
+                                      "directions.", &
                           default_l_val=.FALSE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
@@ -130,8 +133,9 @@ CONTAINS
 
       CALL keyword_create(keyword, __LOCATION__, name="ZBL_REPULSION", &
                           description="Ziegler-Biersack-Littmark (ZBL) nuclear repulsion at "//&
-                                      "short distances. Subtracted from the reference forces "//&
-                                       "and energies before training, added back to the predictions.", &
+                                      "short distances. Subtracted from the reference forces, "//&
+                                      "energies and stress tensors before training, added back to "//&
+                                      "the predictions.", &
                           default_l_val=.TRUE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
