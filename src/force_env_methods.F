@@ -292,7 +292,8 @@ CONTAINS
          CASE (use_fist_force)
             CALL fist_calc_energy_force(force_env%fist_env)
          CASE (use_qs_force)
-               IF (ASSOCIATED(force_env%prokyon_env)) THEN
+               ! Energy-only evaluations have no forces to train on and are always done with QS
+               IF (ASSOCIATED(force_env%prokyon_env) .AND. calculate_forces) THEN
                   CALL prokyon_send_structure(force_env%prokyon_env, subsys, &
                        force_env%qs_env%sim_step)
                   CALL prokyon_calc_energy_force(force_env%prokyon_env, subsys, prokyon_energy, &
@@ -300,19 +301,18 @@ CONTAINS
                   IF (use_prokyon_forces) THEN
                      CALL get_qs_env(force_env%qs_env, energy=energy)
                      energy%total = prokyon_energy
+                     force_env%prokyon_env%n_ml_steps = force_env%prokyon_env%n_ml_steps + 1
                   ELSE
                      !TODO make sure that nothing nonsensical happens, like calling post-scf methods
                      CALL force_env_refresh_kpoint_symmetry(force_env, fd_energy=.NOT. calculate_forces)
-                     IF ( force_env%qs_env%sim_step - force_env%prokyon_env%last_qm_step > &
-                        force_env%prokyon_env%wf_memory) THEN
-                        CALL wfi_purge_history(qs_env=force_env%qs_env)
-                     END IF
+                     CALL prokyon_purge_wf_history(force_env)
                      CALL qs_calc_energy_force(force_env%qs_env, calculate_forces, energy_consistency, linres_run)
                      CALL force_env_get(force_env, potential_energy=e_pot)
                      CALL prokyon_add_structure(force_env%prokyon_env, subsys=subsys, cp_energy=e_pot)
                   END IF
                ELSE
                   CALL force_env_refresh_kpoint_symmetry(force_env, fd_energy=.NOT. calculate_forces)
+                  CALL prokyon_purge_wf_history(force_env)
                   CALL qs_calc_energy_force(force_env%qs_env, calculate_forces, energy_consistency, linres_run)
                END IF            
          CASE (use_pwdft_force)
@@ -614,6 +614,27 @@ CONTAINS
       CALL cp_print_key_finished_output(print_scine, logger, force_env%force_env_section, "PRINT%SCINE")
 
    END SUBROUTINE force_env_calc_energy_force
+
+! **************************************************************************************************
+!> \brief Discard the wavefunction history before a reference calculation, if it is outdated because
+!>        PURGE_WFN_HISTORY or more steps were predicted by Prokyon since the last one.
+!> \param force_env ...
+! **************************************************************************************************
+   SUBROUTINE prokyon_purge_wf_history(force_env)
+
+      TYPE(force_env_type), POINTER                      :: force_env
+
+      INTEGER                                            :: n_ml_steps
+
+      IF (.NOT. ASSOCIATED(force_env%prokyon_env)) RETURN
+
+      n_ml_steps = force_env%prokyon_env%n_ml_steps
+      IF (n_ml_steps > 0 .AND. n_ml_steps >= force_env%prokyon_env%wf_memory) THEN
+         CALL wfi_purge_history(force_env%qs_env)
+      END IF
+      force_env%prokyon_env%n_ml_steps = 0
+
+   END SUBROUTINE prokyon_purge_wf_history
 
 ! **************************************************************************************************
 !> \brief Rebuild k-point data for geometries whose atomic symmetry can change.
@@ -1070,6 +1091,7 @@ CONTAINS
 !> \param embed_env ...
 !> \param nnp_env ...
 !> \param ipi_env ...
+!> \param prokyon_env ...
 !> \par History
 !>      04.2003 created [fawzi]
 !> \author fawzi

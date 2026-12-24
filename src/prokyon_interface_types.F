@@ -1,13 +1,14 @@
 !--------------------------------------------------------------------------------------------------!
 !   CP2K: A general program to perform molecular dynamics simulations                              !
-!   Copyright 2000-2025 CP2K developers group <https://cp2k.org>                                   !
+!   Copyright 2000-2026 CP2K developers group <https://cp2k.org>                                   !
 !                                                                                                  !
 !   SPDX-License-Identifier: GPL-2.0-or-later                                                      !
 !--------------------------------------------------------------------------------------------------!
 
 ! **************************************************************************************************
-!> \brief On-the-fly training of machine learning force fields with Gauss. Process Regression (GPR)
-!> \author Hossam Elgabarty
+!> \brief Data type for the interface to Prokyon, a library for on-the-fly machine learning of
+!>        interatomic potentials
+!> \author Hossam Elgabarty, Omid Shayestehpour
 ! **************************************************************************************************
 
 MODULE prokyon_interface_types
@@ -30,11 +31,12 @@ MODULE prokyon_interface_types
    ! these are written for now just a reminder of typical starting values during testing
    TYPE prokyon_env_type
       LOGICAL                                            :: restart = .FALSE., &
-                                                            do_fitting = .TRUE., &
+                                                            do_training = .TRUE., &
                                                             do_energy = .TRUE., &
                                                             do_stress = .FALSE., &
                                                             do_cur = .FALSE., &
                                                             use_prokyon_forces = .FALSE., &
+                                                            is_trained = .FALSE., & ! model has training data
                                                             use_qs_kind = .FALSE., &
                                                             zbl = .TRUE.
       REAL(KIND=DP)                                      :: uncert = 0.0_dp, &
@@ -54,10 +56,9 @@ MODULE prokyon_interface_types
                                                             cur_n_low = 0_int_4, &
                                                             n_descriptors, &
                                                             md_step = -1_int_4, &
-                                                            opthyp =0_int_4, &
                                                             !opthyp_maxsteps=0_int_4, &
-                                                            n_threads = 1_int_4, &
-                                                            last_qm_step = 0, &
+                                                            max_threads = 1_int_4, &
+                                                            n_ml_steps = 0, & ! since last reference step
                                                             pk_instance
       INTEGER                                            :: wf_memory = 10_int_4
       INTEGER, ALLOCATABLE, DIMENSION(:)                 :: n_rad, l_max, kernel_pow
