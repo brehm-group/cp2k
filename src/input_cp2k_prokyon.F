@@ -317,73 +317,73 @@ CONTAINS
       ! CALL keyword_release(keyword)
 
       !ToDo provide reference(s) for the descriptors and the kernel
-      ! NULLIFY (sub_section)
-      ! NULLIFY (keyword)
-      ! CALL section_create(sub_section, __LOCATION__, name="DESCRIPTOR", &
-      !                     description="Add a descriptor to the model. Can be repeated to"//&
-      !                     " use multiple descriptors."//&
-      !                     "If not specified, the defaults will be used or read from the"//&
-      !                     "prokyon input file.", &
-      !                     repeats=.TRUE., n_keywords=6)
+      NULLIFY (sub_section)
+      NULLIFY (keyword)
+      CALL section_create(sub_section, __LOCATION__, name="DESCRIPTOR", &
+                          description="Add a descriptor to the model. Can be repeated to"//&
+                          " use multiple descriptors."//&
+                          "If not specified, the defaults will be used or read from the"//&
+                          "prokyon input file.", &
+                          repeats=.TRUE., n_keywords=6)
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="TYPE", &
-      !      description="Specify the descriptor to be used. Currently supported values: "//&
-      !                   "B1, B2, B2_SIMPLE, B2_NORM, B3, 2Body, 3Body, 3Body_w, 4Body. "//&
-      !                   "The recommended (default) choice is B1 and B2 together. "//&
-      !                   "Consult the Prokyon documentation for an up-to-date list of descriptors "//&
-      !                   "and their recommended settings.", &
-      !                   repeats=.FALSE., &
-      !                   usage="TYPE <DESCRIPTOR NAME>", &
-      !                   type_of_var=lchar_t)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
+      CALL keyword_create(keyword, __LOCATION__, name="TYPE", &
+           description="Specify the descriptor to be used. Currently supported values: "//&
+                        "B1, B2, B2_SIMPLE, B2_NORM, B3, 2Body, 3Body, 3Body_w, 4Body. "//&
+                        "The recommended (default) choice is B1 and B2 together. "//&
+                        "Consult the Prokyon documentation for an up-to-date list of descriptors "//&
+                        "and their recommended settings.", &
+                        repeats=.FALSE., &
+                        usage="TYPE <DESCRIPTOR NAME>", &
+                        type_of_var=lchar_t)
+      CALL section_add_keyword(sub_section, keyword)
+      CALL keyword_release(keyword)
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="NBAS_RAD", &
-      !                     description="Number of radial basis functions", &
-      !                     usage="NBAS_RAD {INTEGER}", &
-      !                     default_i_val=12_int_4, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
+      CALL keyword_create(keyword, __LOCATION__, name="NBAS_RAD", &
+                          description="Number of radial basis functions", &
+                          usage="NBAS_RAD {INTEGER}", &
+                          default_i_val=12_int_4, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(sub_section, keyword)
+      CALL keyword_release(keyword)
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="LMAX", &
-      !                     description="Maximum angular momentum", &
-      !                     usage="LMAX {INTEGER}", &
-      !                     default_i_val=3_int_4, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)      
+      CALL keyword_create(keyword, __LOCATION__, name="LMAX", &
+                          description="Maximum angular momentum", &
+                          usage="LMAX {INTEGER}", &
+                          default_i_val=3_int_4, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(sub_section, keyword)
+      CALL keyword_release(keyword)      
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="CUTOFF", &
-      !                     description="Radial cutoff for constructing the ACE descriptors", &
-      !                     usage="CUTOFF {REAL}", &
-      !                     default_r_val=cp_unit_to_cp2k(value=3.7_dp, unit_str="angstrom"), &
-      !                     unit_str="angstrom",&
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
+      CALL keyword_create(keyword, __LOCATION__, name="CUTOFF", &
+                          description="Radial cutoff for constructing the ACE descriptors", &
+                          usage="CUTOFF {REAL}", &
+                          default_r_val=cp_unit_to_cp2k(value=3.7_dp, unit_str="angstrom"), &
+                          unit_str="angstrom",&
+                          repeats=.FALSE.)
+      CALL section_add_keyword(sub_section, keyword)
+      CALL keyword_release(keyword)
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="KERNEL_SIGMA", &
-      !                     description="Specify the sigma value of the associated normalized dot product kernel.", &
-      !                     usage="KERNEL_SIGMA {REAL}", &
-      !                     default_r_val=cp_unit_to_cp2k(value=2.0_dp, unit_str="angstrom"), &
-      !                     unit_str="angstrom",&
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
+      CALL keyword_create(keyword, __LOCATION__, name="KERNEL_SIGMA", &
+                          description="Specify the sigma value of the associated normalized dot product kernel.", &
+                          usage="KERNEL_SIGMA {REAL}", &
+                          default_r_val=cp_unit_to_cp2k(value=2.0_dp, unit_str="angstrom"), &
+                          unit_str="angstrom",&
+                          repeats=.FALSE.)
+      CALL section_add_keyword(sub_section, keyword)
+      CALL keyword_release(keyword)
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="KERNEL_POW", &
-      !                     description="Specify the exponent of the associated normalized dot product kernel.", &
-      !                     usage="KERNEL_POW {INTEGER}", &
-      !                     enum_i_vals=[1, 2], &
-      !                     enum_c_vals=["1", "2"], &
-      !                     default_i_val=2_int_4, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
+      CALL keyword_create(keyword, __LOCATION__, name="KERNEL_POW", &
+                          description="Specify the exponent of the associated normalized dot product kernel.", &
+                          usage="KERNEL_POW {INTEGER}", &
+                          enum_i_vals=[1, 2], &
+                          enum_c_vals=["1", "2"], &
+                          default_i_val=2_int_4, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(sub_section, keyword)
+      CALL keyword_release(keyword)
 
-      ! CALL section_add_subsection(section, sub_section)
-      ! CALL section_release(sub_section)
+      CALL section_add_subsection(section, sub_section)
+      CALL section_release(sub_section)
 
       ! !ToDo provide the citations
       ! NULLIFY (sub_section)
