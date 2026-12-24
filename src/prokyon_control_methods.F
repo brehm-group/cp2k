@@ -811,34 +811,39 @@ CONTAINS
       
          pk_success = prokyon_initialize()
          IF (pk_success /= 0_C_INT) THEN
-            CALL cp_abort(__LOCATION__, "Failed to initialize Prokyon.")
+            CALL cp_abort(__LOCATION__, "Failed to initialize Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
    
          pk_success = prokyon_create_instance(pk_instance)
          IF (pk_success /= 0_C_INT) THEN
-            CALL cp_abort(__LOCATION__, "Failed to create a new Prokyon instance.")
+            CALL cp_abort(__LOCATION__, "Failed to create a new Prokyon instance."//&
+                 " Check the prokyon logs for more details.")
          END IF
          prokyon_env%pk_instance = pk_instance
 
    
          pk_success = prokyon_set_host_is_cp2k( pk_instance );
          IF (pk_success /= 0_C_INT) THEN
-            CALL cp_abort(__LOCATION__, "Failed to set cp2k as Prokyon host.")
+            CALL cp_abort(__LOCATION__, "Failed to set cp2k as Prokyon host."//&
+                 " Check the prokyon logs for more details.")
          END IF         
 
    
          pk_success = prokyon_set_max_threads( pk_instance, prokyon_env%N_THREADS );
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 'Failed to set "max_threads" in Prokyon.')
+                 'Failed to set "max_threads" in Prokyon.'//&
+                 ' Check the prokyon logs for more details.')
          END IF
 
          
          pk_success = prokyon_set_printlevel( pk_instance, logger%iter_info%print_level);
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set print level in Prokyon.")
+                 "Failed to set print level in Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
    
@@ -851,7 +856,8 @@ CONTAINS
          DEALLOCATE(c_str)
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set file basename in Prokyon.")
+                 "Failed to set file basename in Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
          CALL section_vals_val_get(mlff_section, "OUTPUT_FILE", c_val=pk_log_file);
@@ -868,7 +874,8 @@ CONTAINS
          DEALLOCATE(c_str)         
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set logfile name in Prokyon.")
+                 "Failed to set logfile name in Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
          
 
@@ -883,7 +890,8 @@ CONTAINS
             DEALLOCATE(c_str)
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to set input file name in Prokyon.")
+                    "Failed to set input file name in Prokyon."//&
+                    " Check the prokyon logs for more details.")
             END IF
          END IF
    
@@ -907,7 +915,8 @@ CONTAINS
          END IF
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set restart = true in Prokyon.")
+                 "Failed to set restart = true in Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
    
          
@@ -921,14 +930,16 @@ CONTAINS
             DEALLOCATE(c_str)
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to set restart file name in Prokyon.")
+                    "Failed to set restart file name in Prokyon."//&
+                    " Check the prokyon logs for more details.")
             END IF
          END IF
    
          pk_success = prokyon_initialize_instance( pk_instance );
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to initialize the prokyon instance.")
+                 "Failed to initialize the prokyon instance."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
          !-----------------------------------------------------------------------
@@ -944,7 +955,8 @@ CONTAINS
          pk_success = prokyon_set_atom_count( pk_instance, prokyon_env%n_atoms );
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set Prokyon atom count.")
+                 "Failed to set the atom count in Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
          
@@ -952,7 +964,8 @@ CONTAINS
               prokyon_env%n_atoms, c_names );
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set Prokyon atomic atom labels.")
+                 "Failed to send atom labels to Prokyon."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
          
@@ -967,7 +980,8 @@ CONTAINS
          pk_success = prokyon_model_select( pk_instance, C_CHAR_"xflare"//C_NULL_CHAR );
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 "Failed to set Prokyon model.")
+                 "Failed to set Prokyon model type."//&
+                 " Check the prokyon logs for more details.")
          END IF
 
          
@@ -975,7 +989,8 @@ CONTAINS
             pk_success = prokyon_set_predict_energy( pk_instance,  1_C_INT);
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Communication failed with prokyon.")
+                    "Failed to set predict_energy in prokyon."//&
+                    " Check the prokyon logs for more details.")
             END IF
          END IF
    
@@ -986,7 +1001,8 @@ CONTAINS
 
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                             "Failed to set Prokyon atomic energy offset.")
+                    "Failed to set Prokyon atomic energy offset."//&
+                    " Check the prokyon logs for more details.")
             END IF
 
          END IF
@@ -998,7 +1014,8 @@ CONTAINS
             pk_success = prokyon_set_predict_stress_tensor( pk_instance, 1_C_INT );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Communication failed with prokyon.")
+                    "Failed to set predict_stress in prokyon."//&
+                    " Check the prokyon logs for more details.")
             END IF
          END IF
 
@@ -1059,14 +1076,16 @@ CONTAINS
             pk_success = prokyon_model_initialize( pk_instance );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to initialize the prokyon model.")
+                    "Failed to initialize the prokyon model."//&
+                    " Check the prokyon logs for more details.")
             END IF
 
             pk_success = prokyon_model_querystatus_int( prokyon_env%pk_instance, &
                  C_CHAR_"Kernel_Count"//C_NULL_CHAR, 1_C_INT, n_descriptors)
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to Querry kernel count form prokyon.")
+                    "Failed to Querry kernel count form prokyon."//&
+                    " Check the prokyon logs for more details.")
             END IF
             
          ELSE
@@ -1130,7 +1149,8 @@ CONTAINS
             pk_success = prokyon_model_initialize( pk_instance );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to initialize the prokyon model.")
+                    "Failed to initialize the prokyon model."//&
+                    " Check the prokyon logs for more details.")
             END IF
 
             IF (ALLOCATED(descriptor_list)) DEALLOCATE(descriptor_list)
@@ -1202,12 +1222,23 @@ CONTAINS
       output_unit = cp_logger_get_default_io_unit(logger)
 
       pk_success = prokyon_next_snapshot( prokyon_env%pk_instance );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              "Failed to send next_snapshot to prokyon."//&
+              " Check the prokyon logs for more details.")
+      END IF
+
 
       !IF (prokyon_env%md_step == 0 .OR. prokyon_env%do_stress) THEN
-         cell => subsys%cell
-         prokyon_env%cell(:,:) = cell%hmat(:,:) * prokyon_env%rscale
-         pk_success = prokyon_set_cell_vectors( prokyon_env%pk_instance, 9_C_INT, &
-                                                prokyon_env%cell );
+      cell => subsys%cell
+      prokyon_env%cell(:,:) = cell%hmat(:,:) * prokyon_env%rscale
+      pk_success = prokyon_set_cell_vectors( prokyon_env%pk_instance, 9_C_INT, &
+           prokyon_env%cell );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              "Failed to set cell vectors in prokyon."//&
+              " Check the prokyon logs for more details.")
+      END IF
       !END IF
     
       particles => prokyon_env%particles
@@ -1215,17 +1246,34 @@ CONTAINS
       prokyon_env%coords(:) = prokyon_env%rscale * prokyon_env%coords(:)
 
       pk_success = prokyon_send_positions( prokyon_env%pk_instance, particles%n_els * 3, prokyon_env%coords );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              "Failed to send atom positions to prokyon."//&
+              " Check the prokyon logs for more details.")
+      END IF
+
 
       pk_success = prokyon_set_step_number( prokyon_env%pk_instance, prokyon_env%md_step );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              "Failed to send step number to prokyon."//&
+              " Check the prokyon logs for more details.")
+      END IF
 
       pk_success = prokyon_load_snapshot( prokyon_env%pk_instance );
+      IF (pk_success /= 0_C_INT) THEN
+         CALL cp_abort(__LOCATION__, &
+              "Failed to load snapshot in prokyon."//&
+              " Check the prokyon logs for more details.")
+      END IF
+
 
       IF (prokyon_env%md_step == 0) THEN
 
          pk_success = prokyon_model_querystatus_int( prokyon_env%pk_instance, &
                                                       C_CHAR_"Species_Count"//C_NULL_CHAR, &
                                                       1_C_INT, prokyon_env%n_species)
-         
+
          ALLOCATE (species_labels(prokyon_env%n_species))
          ALLOCATE (label_storage(buffer_length, prokyon_env%n_species))
          label_storage = C_NULL_CHAR
@@ -1311,7 +1359,8 @@ CONTAINS
          pk_success = prokyon_receive_can_predict( prokyon_env%pk_instance, pk_can_predict );
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 'Failed to receive "can_predict" signal from Prokyon.')
+                 'Failed to receive "can_predict" signal from Prokyon.'//&
+                 ' Check the prokyon logs for more details')
          END IF
 
          IF (pk_can_predict == 1_C_INT) THEN
@@ -1321,7 +1370,8 @@ CONTAINS
             pk_success = prokyon_predict( prokyon_env%pk_instance );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    'Failed to send predict command to Prokyon.')
+                    'Failed to send predict command to Prokyon.'//&
+                    ' Check the prokyon logs for more details')
             END IF
          
             pk_success = prokyon_receive_predicted_forces( prokyon_env%pk_instance, &
@@ -1329,7 +1379,8 @@ CONTAINS
                                                            prokyon_env%forces );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    'Failed to receive predicted forces from Prokyon.')
+                    'Failed to receive predicted forces from Prokyon.'//&
+                    ' Check the prokyon logs for more details')
             END IF
             
    
@@ -1337,7 +1388,8 @@ CONTAINS
                pk_success = prokyon_receive_predicted_energy( prokyon_env%pk_instance, mlff_energy);
                IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    'Failed to receive predicted energy from Prokyon.')
+                    'Failed to receive predicted energy from Prokyon.'//&
+                    ' Check the prokyon logs for more details')
             END IF
             mlff_energy = mlff_energy / cp_unit_from_cp2k(1.0_dp, "kjmol")
             END IF
@@ -1354,7 +1406,8 @@ CONTAINS
                     9_C_INT, pk_stress );
                IF (pk_success /= 0_C_INT) THEN
                   CALL cp_abort(__LOCATION__, &
-                       'Failed to receive predicted stress tensor from Prokyon.')
+                       'Failed to receive predicted stress tensor from Prokyon.'//&
+                       ' Check the prokyon logs for more details')
                END IF
                
                !prokyon_env%stress_tensor(:, :) = prokyon_env%stress_tensor(:, :) / prokyon_env%sscale
@@ -1431,7 +1484,8 @@ CONTAINS
            particles%n_els * 3, prokyon_env%forces );
       IF (pk_success /= 0_C_INT) THEN
          CALL cp_abort(__LOCATION__, &
-              'Failed to send reference forces to Prokyon.')
+              'Failed to send reference forces to Prokyon.'//&
+              ' Check the prokyon logs for more details')
       END IF
 
       IF (PRESENT(cp_energy)) THEN
@@ -1439,7 +1493,8 @@ CONTAINS
               cp_unit_from_cp2k(cp_energy, "kjmol"));
          IF (pk_success /= 0_C_INT) THEN
             CALL cp_abort(__LOCATION__, &
-                 'Failed to send reference energy to Prokyon.')
+                 'Failed to send reference energy to Prokyon.'//&
+                 ' Check the prokyon logs for more details')
          END IF
       END IF
 
@@ -1456,7 +1511,8 @@ CONTAINS
                  9_C_INT, prokyon_env%stress_tensor);
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                 'Failed to send reference stress tensor to Prokyon.')
+                    'Failed to send reference stress tensor to Prokyon.'//&
+                    ' Check the prokyon logs for more details')
             END IF
          END IF
       END IF
@@ -1464,7 +1520,8 @@ CONTAINS
       pk_success = prokyon_train_on_snapshot( prokyon_env%pk_instance );
       IF (pk_success /= 0_C_INT) THEN
          CALL cp_abort(__LOCATION__, &
-              'Prokyon failed to train on snapshot.')
+              'Prokyon failed to train on snapshot.'//&
+              ' Check the prokyon logs for more details')
       END IF
       
       !make this a proper error-checking function
@@ -1696,13 +1753,15 @@ CONTAINS
      IF (prokyon_env%para_env%is_source()) THEN
         pk_success = prokyon_destroy_instance( prokyon_env%pk_instance );
         IF (pk_success /= 0_C_INT) THEN
-           CALL cp_warn(__LOCATION__, 'Failed to destroy the prokyon instance')
+           CALL cp_warn(__LOCATION__, 'Failed to destroy the prokyon instance'//&
+                ' Check the prokyon logs for more details')
         END IF
         
         pk_success = prokyon_finalize();
         IF (pk_success /= 0_C_INT) THEN
            CALL cp_warn(__LOCATION__, &
-                'Failed to properly finalize the prokyon instance')
+                'Failed to properly finalize the prokyon instance'//&
+                ' Check the prokyon logs for more details')
         END IF
      END IF
      
@@ -2189,7 +2248,8 @@ END SUBROUTINE prokyon_print_banner
 
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to set parameter "//TRIM(name))
+                    "Failed to set parameter "//TRIM(name)//&
+                    ' Check the prokyon logs for more details')
             END IF
 
             IF(PRESENT(pk_env)) pk_env=value
@@ -2233,7 +2293,8 @@ END SUBROUTINE prokyon_print_banner
 
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to set parameter "//TRIM(name))
+                    "Failed to set parameter "//TRIM(name)//&
+                    ' Check the prokyon logs for more details')
             END IF
 
             IF(PRESENT(pk_env)) pk_env=value
@@ -2280,7 +2341,8 @@ END SUBROUTINE prokyon_print_banner
 
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to set parameter "//TRIM(name))
+                    "Failed to set parameter "//TRIM(name)//&
+                    ' Check the prokyon logs for more details')
             END IF
 
             IF(PRESENT(pk_env)) pk_env=value
@@ -2320,7 +2382,8 @@ END SUBROUTINE prokyon_print_banner
 
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                    "Failed to set parameter "//TRIM(name))
+                    "Failed to set parameter "//TRIM(name)//&
+                    ' Check the prokyon logs for more details')
             END IF
             
       END IF
