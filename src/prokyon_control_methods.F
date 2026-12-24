@@ -645,6 +645,9 @@ CONTAINS
       TYPE(prokyon_env_type), POINTER                        :: prokyon_env
       TYPE(qs_environment_type), INTENT(IN), POINTER         :: qs_env
       TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      TYPE(mp_para_env_type), POINTER                        :: para_env
+
+#if defined(__PROKYON)
       TYPE(section_vals_type), POINTER                       :: cur_section, descriptor_section
       INTEGER                                                :: natoms, iatom, i, ret, nperiodic,&
                                                                 n_descriptors, idesc, output_unit,&
@@ -682,8 +685,6 @@ CONTAINS
                                                                 cp_project_name
       CHARACTER(KIND=C_CHAR), ALLOCATABLE, target            :: c_str(:)
       TYPE(atomic_kind_type), DIMENSION(:), POINTER          :: atomic_kind_set
-
-      TYPE(mp_para_env_type), POINTER                        :: para_env
 
       CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_init'
 
@@ -1136,7 +1137,14 @@ CONTAINS
       !TODO
       ! Clean-up after restart?
       !END IF
-      
+#else
+      CPABORT("CP2K was compiled without the Prokyon library.")
+      MARK_USED(prokyon_env)
+      MARK_USED(qs_env)
+      MARK_USED(mlff_section)
+      MARK_USED(para_env)
+#endif
+
    END SUBROUTINE prokyon_env_init
 
 !! **************************************************************************************************
@@ -1150,11 +1158,13 @@ CONTAINS
 !! **************************************************************************************************
    SUBROUTINE prokyon_send_structure(prokyon_env, subsys, sim_step)
       TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      TYPE(cp_subsys_type), POINTER                       :: subsys
       INTEGER, INTENT(IN)                                 :: sim_step
+
+#if defined(__PROKYON)
       INTEGER                                             :: output_unit, pk_success, &
                                                              label_len, i
       TYPE(particle_list_type), POINTER                   :: particles
-      TYPE(cp_subsys_type), POINTER                       :: subsys
       TYPE(cell_type), POINTER                            :: cell
       TYPE(cp_logger_type), POINTER                       :: logger
       TYPE(C_PTR), DIMENSION(:), ALLOCATABLE              :: species_labels
@@ -1226,7 +1236,13 @@ CONTAINS
             READ(f_label_ptr, '(A)') prokyon_env%species_labels(i)
          END DO
       END IF
-      
+#else
+      CPABORT("CP2K was compiled without the Prokyon library.")
+      MARK_USED(prokyon_env)
+      MARK_USED(subsys)
+      MARK_USED(sim_step)
+#endif
+
    END SUBROUTINE prokyon_send_structure
 
 !! **************************************************************************************************
@@ -1239,15 +1255,17 @@ CONTAINS
 !! **************************************************************************************************
    SUBROUTINE prokyon_calc_energy_force(prokyon_env, subsys, mlff_energy, use_prokyon_forces, sim_step)
       TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      TYPE(cp_subsys_type), POINTER                       :: subsys
       REAL(C_DOUBLE), INTENT(INOUT)                       :: mlff_energy
       LOGICAL, INTENT(OUT)                                :: use_prokyon_forces
+      INTEGER, INTENT(IN)                                 :: sim_step
+
+#if defined(__PROKYON)
       TYPE(particle_list_type), POINTER                   :: particles
       INTEGER(C_INT)                                      :: pk_can_predict
       INTEGER                                             :: output_unit, pk_success
-      INTEGER, INTENT(IN)                                 :: sim_step
       TYPE(cell_type), POINTER                            :: cell
       TYPE(virial_type), POINTER                          :: virial
-      TYPE(cp_subsys_type), POINTER                       :: subsys
       TYPE(cp_logger_type), POINTER                       :: logger
       REAL(C_DOUBLE), DIMENSION(:), POINTER               :: pk_stress
       
@@ -1367,6 +1385,14 @@ CONTAINS
       END IF
       
       prokyon_env%use_prokyon_forces = use_prokyon_forces
+#else
+      CPABORT("CP2K was compiled without the Prokyon library.")
+      use_prokyon_forces = .FALSE.
+      MARK_USED(prokyon_env)
+      MARK_USED(subsys)
+      MARK_USED(mlff_energy)
+      MARK_USED(sim_step)
+#endif
 
    END SUBROUTINE prokyon_calc_energy_force
 
@@ -1378,9 +1404,11 @@ CONTAINS
 !! **************************************************************************************************
    SUBROUTINE prokyon_add_structure(prokyon_env, subsys, cp_energy)
       TYPE(prokyon_env_type), POINTER                     :: prokyon_env
-      REAL(KIND=dp), OPTIONAL, INTENT(IN)                 :: cp_energy
-      INTEGER                                             :: output_unit, pk_success
       TYPE(cp_subsys_type), POINTER                       :: subsys
+      REAL(KIND=dp), OPTIONAL, INTENT(IN)                 :: cp_energy
+
+#if defined(__PROKYON)
+      INTEGER                                             :: output_unit, pk_success
       TYPE(particle_list_type), POINTER                   :: particles
       TYPE(virial_type), POINTER                          :: virial
       TYPE(cell_type), POINTER                            :: cell      
@@ -1448,9 +1476,16 @@ CONTAINS
       !     "attempting to add a structure.")
 
       CALL prokyon_print_status(prokyon_env, train=.TRUE.)
-      
+#else
+      CPABORT("CP2K was compiled without the Prokyon library.")
+      MARK_USED(prokyon_env)
+      MARK_USED(subsys)
+      MARK_USED(cp_energy)
+#endif
+
     END SUBROUTINE prokyon_add_structure
 
+#if defined(__PROKYON)
 !! **************************************************************************************************
 !!> \brief Print runtime stats from prokyon
 !!> \param prokyon_env
@@ -1652,6 +1687,7 @@ CONTAINS
       END IF
 
    END SUBROUTINE prokyon_print_status
+#endif
 
 
 !! **************************************************************************************************
@@ -1661,6 +1697,8 @@ CONTAINS
 !! **************************************************************************************************
    SUBROUTINE prokyon_env_release(prokyon_env)
      TYPE(prokyon_env_type), POINTER                      :: prokyon_env
+
+#if defined(__PROKYON)
      INTEGER                                              :: pk_success
      CHARACTER(LEN=*), PARAMETER                          :: routineN = 'prokyon_release'
       
@@ -1702,10 +1740,14 @@ CONTAINS
         IF (ALLOCATED(prokyon_env%kernel_sigma)) DEALLOCATE (prokyon_env%kernel_sigma)
         IF (ALLOCATED(prokyon_env%species_labels)) DEALLOCATE (prokyon_env%species_labels)
      END IF
-     
+#else
+      CPABORT("CP2K was compiled without the Prokyon library.")
+      MARK_USED(prokyon_env)
+#endif
+
    END SUBROUTINE prokyon_env_release
-    
-    
+
+#if defined(__PROKYON)
 ! **************************************************************************************************
 !> \brief Get force from a force_type  variable.
 !> \param force Input force, dimension (3,natom)
@@ -2302,5 +2344,6 @@ END SUBROUTINE prokyon_print_banner
       END IF
 
    END SUBROUTINE prokyon_set_param_string
-   
+#endif
+
 END MODULE prokyon_control_methods
