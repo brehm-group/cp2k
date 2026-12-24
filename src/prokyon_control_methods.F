@@ -63,7 +63,7 @@ MODULE prokyon_control_methods
    PUBLIC :: prokyon_calc_energy_force, prokyon_add_structure, prokyon_env_init, prokyon_env_release,&
              prokyon_send_structure
 
-!~  -------------------------------------------------------------------------------------------------
+! --------------------------------------------------------------------------------------------------
 
    TYPE, BIND(C) :: prokyon_kernel_status_type
       TYPE(C_PTR)                                         :: n_envs
@@ -71,6 +71,8 @@ MODULE prokyon_control_methods
       REAL(C_DOUBLE)                                      :: mae = 0.0_dp
       REAL(C_DOUBLE)                                      :: rmse = 0.0_dp
       REAL(C_DOUBLE)                                      :: maxe = 0.0_dp
+      REAL(C_DOUBLE)                                      :: rmse_s = -1.0_dp
+      REAL(C_DOUBLE)                                      :: delta_p = 0.0_dp
       REAL(C_DOUBLE)                                      :: t_train = 0.0_dp
       REAL(C_DOUBLE)                                      :: t_predict = 0.0_dp
       REAL(C_DOUBLE)                                      :: t_load = 0.0_dp
@@ -635,7 +637,7 @@ MODULE prokyon_control_methods
 
   END INTERFACE
 
-!~  -------------------------------------------------------------------------------------------------
+! --------------------------------------------------------------------------------------------------
 
 CONTAINS
 
@@ -681,6 +683,7 @@ CONTAINS
                                                                 do_fitting = .TRUE. , &
                                                                 init_ok = .TRUE.
       INTEGER(C_INT)                                         :: do_restart_c = 0_C_INT
+      INTEGER(C_INT)                                         :: n_frames, n_stress_labels
       INTEGER, DIMENSION(3)                                  :: periodic
       INTEGER, ALLOCATABLE, DIMENSION(:)                     :: n_rad, l_max, kernel_pow
       CHARACTER(LEN=80), DIMENSION(:), ALLOCATABLE           :: descriptor_list
@@ -787,10 +790,18 @@ CONTAINS
            l_val=prokyon_env%do_stress)
 
       IF (prokyon_env%do_stress) THEN
-         IF (virial%pv_numer) THEN
+         IF (virial%pv_numer .OR. .NOT. virial%pv_availability) THEN
             CALL cp_abort(__LOCATION__, "To predict the stress tensor with Prokyon, "//&
                  "STRESS_TENSOR ANALYTICAL is required.")
          END IF
+         IF (ANY(periodic /= 1)) THEN
+            CALL cp_abort(__LOCATION__, "To predict the stress tensor with Prokyon, "//&
+                 "the cell has to be periodic in all three directions.")
+         END IF
+      ELSE IF (virial%pv_availability .AND. .NOT. virial%pv_numer) THEN
+         ! ML steps would leave the virial at zero. The numerical stress is always calculated with QS.
+         CALL cp_abort(__LOCATION__, "STRESS_TENSOR ANALYTICAL with OTF_MLFF requires "//&
+              "PREDICT_STRESS, otherwise the stress tensor is zero in all ML steps.")
       END IF
 
       !-----------------------------------------------------------------------
@@ -932,22 +943,23 @@ CONTAINS
          END IF
    
 
-         CALL section_vals_val_get(mlff_section, "RESTART", l_val=prokyon_env%restart)
+         CALL section_vals_val_get(mlff_section, "RESTART", l_val=prokyon_env%restart, &
+                                   explicit=keyword_explicit)
          CALL section_vals_val_get(mlff_section, "RESTART_FILE", c_val=pk_restart_file);
          ! Without training, the model can only come from a restart file
          IF (.NOT. prokyon_env%do_training) prokyon_env%restart = .TRUE.
 
          do_restart_c = 0_C_INT
-         IF (prokyon_env%restart) THEN
-            do_restart_c = 1_C_INT
+         IF (prokyon_env%restart) do_restart_c = 1_C_INT
+
+         ! If RESTART is not set, the Prokyon input file decides
+         IF (prokyon_env%restart .OR. keyword_explicit) THEN
             pk_success = prokyon_set_restart( pk_instance, do_restart_c )
-         !ELSE
-            !do_restart_c = 0
-         END IF
-         IF (pk_success /= 0_C_INT) THEN
-            CALL cp_abort(__LOCATION__, &
-                 "Failed to set restart = true in Prokyon."//&
-                 " Check the Prokyon logs for more details.")
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to set restart in Prokyon."//&
+                    " Check the Prokyon logs for more details.")
+            END IF
          END IF
    
          
@@ -1045,8 +1057,6 @@ CONTAINS
 
 
          IF (prokyon_env%do_stress) THEN
-            !TODO
-            !add check to exclude numerical stresses
             pk_success = prokyon_set_predict_stress_tensor( pk_instance, 1_C_INT );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
@@ -1057,15 +1067,18 @@ CONTAINS
 
          !-----------------------------------------------------------------------
          ! Parse input: Parameters to be (shared with / passed to) Prokyon
-         !              after model initialization
+         !              after instance initialization
          !-----------------------------------------------------------------------
          
-         IF (.NOT. prokyon_env%do_training) THEN
+         ! If TRAIN is not set, the Prokyon input file decides
+         CALL section_vals_val_get(mlff_section, "TRAIN", explicit=keyword_explicit)
+         IF (keyword_explicit) THEN
             pk_success = prokyon_model_setparameter_bool(pk_instance, &
-                                                         C_CHAR_"forced_ml"//C_NULL_CHAR, 1_C_INT)
+                                                         C_CHAR_"train"//C_NULL_CHAR, &
+                                                         MERGE(1_C_INT, 0_C_INT, prokyon_env%do_training))
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
-                             "Failed to switch off the training in Prokyon."// &
+                             "Failed to switch the training on or off in Prokyon."// &
                              " Check the Prokyon logs for more details.")
             END IF
          END IF
@@ -1209,8 +1222,29 @@ CONTAINS
 
          CALL prokyon_query_species(prokyon_env)
 
-         ! A restarted model already has training data
-         prokyon_env%is_trained = (do_restart_c /= 0_C_INT)
+         ! A restarted model already has training data. The Prokyon input file can also request the restart.
+         pk_success = prokyon_model_querystatus_int( pk_instance, &
+              C_CHAR_"Frame_Count"//C_NULL_CHAR, 1_C_INT, n_frames)
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 "Failed to query the number of training structures from Prokyon."//&
+                 " Check the Prokyon logs for more details.")
+         END IF
+         prokyon_env%is_trained = (n_frames > 0_C_INT)
+
+         IF (prokyon_env%is_trained .AND. prokyon_env%do_stress) THEN
+            pk_success = prokyon_model_querystatus_int( pk_instance, &
+                 C_CHAR_"Stress_Label_Count"//C_NULL_CHAR, 1_C_INT, n_stress_labels)
+            IF (pk_success /= 0_C_INT) THEN
+               CALL cp_abort(__LOCATION__, &
+                    "Failed to query the stress label count from Prokyon."//&
+                    " Check the Prokyon logs for more details.")
+            END IF
+            IF (n_stress_labels == 0_C_INT) THEN
+               CALL cp_warn(__LOCATION__, "The restarted Prokyon model was trained without"// &
+                            " stress tensors. The predicted stress is less accurate.")
+            END IF
+         END IF
 
          IF (output_unit > 0 ) THEN
             WRITE (output_unit, '(T2,A/)') &
@@ -1421,13 +1455,9 @@ CONTAINS
             mlff_energy = mlff_energy / cp_unit_from_cp2k(1.0_dp, "kjmol")
             END IF
             
-            !TODO make sure returned quantities have cp2k units
             IF (prokyon_env%do_stress) THEN
                ALLOCATE(pk_stress(9))
                pk_stress(:) = 0.0_C_DOUBLE
-
-               !pk_success = prokyon_receive_predicted_stress_tensor( prokyon_env%pk_instance, &
-               !     9_C_INT, prokyon_env%stress_tensor );
 
                pk_success = prokyon_receive_predicted_stress_tensor( prokyon_env%pk_instance, &
                     9_C_INT, pk_stress );
@@ -1437,8 +1467,6 @@ CONTAINS
                        ' Check the Prokyon logs for more details.')
                END IF
                
-               !prokyon_env%stress_tensor(:, :) = prokyon_env%stress_tensor(:, :) / prokyon_env%sscale
-
                pk_stress(:) = pk_stress(:) / prokyon_env%sscale
 
                prokyon_env%stress_tensor = TRANSPOSE(RESHAPE(pk_stress, [3, 3]))
@@ -1540,8 +1568,8 @@ CONTAINS
       !TODO
       ! create prokyon_env%cell => subsys%cell
 
-      !transposed in Prokyon
-      If (prokyon_env%do_stress) THEN
+      ! The stress tensor is symmetric, the order of its components does not matter
+      IF (prokyon_env%do_stress) THEN
          CALL cp_subsys_get(subsys, virial=virial)
          IF (virial%pv_availability) THEN
             cell => subsys%cell
@@ -1728,6 +1756,21 @@ CONTAINS
               'Failed to query current status data from Prokyon.')
       END IF
 
+
+      IF (train .AND. prokyon_env%do_stress) THEN
+         pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"err_rmse_s"//C_NULL_CHAR, 1, kernel_status%rmse_s)
+         IF (pk_success == 0_C_INT) THEN
+            pk_success = prokyon_model_querystatus_real(prokyon_env%pk_instance, &
+                           C_CHAR_"err_delta_p"//C_NULL_CHAR, 1, kernel_status%delta_p)
+         END IF
+         IF (pk_success /= 0_C_INT) THEN
+            CALL cp_abort(__LOCATION__, &
+                 'Failed to query the stress error from Prokyon.'//&
+                 ' Check the Prokyon logs for more details.')
+         END IF
+      END IF
+
       
       IF (kernel_status%memory > 1024.0*1024.0*1024.0*2.0) THEN
          mem_unit = "[GiB]"
@@ -1810,14 +1853,28 @@ CONTAINS
             
          END DO
          IF ( train ) THEN
-            WRITE (output_unit, '(T2,A)') &
-               'PROKYON| Force error [kjmol/angstrom]:'
-            WRITE (output_unit, '(T2,A,T61,E20.12)') &
-               'PROKYON|   - MAE', kernel_status%mae
-            WRITE (output_unit, '(T2,A,T61,E20.12)') &
-               'PROKYON|   - RMSE', kernel_status%rmse
-            WRITE (output_unit, '(T2,A,T61,E20.12)') &
-               'PROKYON|   - Max', kernel_status%maxe
+            ! The errors are -1 if there are none, for example in the first reference step
+            IF (kernel_status%rmse >= 0.0_dp) THEN
+               WRITE (output_unit, '(T2,A)') &
+                  'PROKYON| Force error [kjmol/angstrom]:'
+               WRITE (output_unit, '(T2,A,T61,E20.12)') &
+                  'PROKYON|   - MAE', kernel_status%mae
+               WRITE (output_unit, '(T2,A,T61,E20.12)') &
+                  'PROKYON|   - RMSE', kernel_status%rmse
+               WRITE (output_unit, '(T2,A,T61,E20.12)') &
+                  'PROKYON|   - Max', kernel_status%maxe
+            END IF
+
+            IF (kernel_status%rmse_s >= 0.0_dp) THEN
+               WRITE (output_unit, '(T2,A)') &
+                  'PROKYON| Stress error [bar]:'
+               WRITE (output_unit, '(T2,A,T61,E20.12)') &
+                  'PROKYON|   - RMSE', &
+                  cp_unit_from_cp2k(kernel_status%rmse_s/prokyon_env%sscale, "bar")
+               WRITE (output_unit, '(T2,A,T61,E20.12)') &
+                  'PROKYON|   - Pressure (predicted - reference)', &
+                  cp_unit_from_cp2k(kernel_status%delta_p/prokyon_env%sscale, "bar")
+            END IF
          END IF
 
          IF ( .NOT. train ) THEN
