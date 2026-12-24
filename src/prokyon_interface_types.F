@@ -60,8 +60,8 @@ MODULE prokyon_interface_types
                                                             last_qm_step = 0, &
                                                             pk_instance
       INTEGER                                            :: wf_memory = 10_int_4
-      INTEGER, ALLOCATABLE, DIMENSION(:)                 :: descriptor_list, n_rad, &
-                                                            l_max, kernel_pow
+      INTEGER, ALLOCATABLE, DIMENSION(:)                 :: n_rad, l_max, kernel_pow
+      CHARACTER(LEN=80), DIMENSION(:), ALLOCATABLE       :: descriptor_list 
       REAL(C_DOUBLE), ALLOCATABLE, DIMENSION(:)          :: r_cutoff, kernel_sigma
       REAL(C_DOUBLE), DIMENSION(:), POINTER              :: forces, coords, uncertainty
       REAL(C_DOUBLE), DIMENSION(3, 3)                    :: stress_tensor, cell

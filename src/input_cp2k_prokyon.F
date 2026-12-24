@@ -320,11 +320,15 @@ CONTAINS
       NULLIFY (sub_section)
       NULLIFY (keyword)
       CALL section_create(sub_section, __LOCATION__, name="DESCRIPTOR", &
-                          description="Add a descriptor to the model. Can be repeated to"//&
-                          " use multiple descriptors."//&
-                          "If not specified, the defaults will be used or read from the"//&
-                          "prokyon input file.", &
-                          repeats=.TRUE., n_keywords=6)
+           description="Warning: This feature is still under development."//&
+                       " For now please skip this subsection and use the "//&
+                       " prokyon input file."//&
+                       NEW_LINE('A') //&
+                       " Add a descriptor to the model. Can be repeated to"//&
+                       " use multiple descriptors."//&
+                       "If not specified, the defaults will be used or read from the"//&
+                       "prokyon input file.", &
+                       repeats=.TRUE., n_keywords=6)
 
       CALL keyword_create(keyword, __LOCATION__, name="TYPE", &
            description="Specify the descriptor to be used. Currently supported values: "//&
@@ -366,8 +370,8 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="KERNEL_SIGMA", &
                           description="Specify the sigma value of the associated normalized dot product kernel.", &
                           usage="KERNEL_SIGMA {REAL}", &
-                          default_r_val=cp_unit_to_cp2k(value=2.0_dp, unit_str="angstrom"), &
-                          unit_str="angstrom",&
+                          default_r_val=cp_unit_to_cp2k(value=100.0_dp, unit_str="kjmol"), &
+                          unit_str="kjmol",&
                           repeats=.FALSE.)
       CALL section_add_keyword(sub_section, keyword)
       CALL keyword_release(keyword)
@@ -375,8 +379,8 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="KERNEL_POW", &
                           description="Specify the exponent of the associated normalized dot product kernel.", &
                           usage="KERNEL_POW {INTEGER}", &
-                          enum_i_vals=[1, 2], &
-                          enum_c_vals=["1", "2"], &
+                          enum_i_vals=[1, 2, 3, 4], &
+                          enum_c_vals=["1", "2", "3", "4"], &
                           default_i_val=2_int_4, &
                           repeats=.FALSE.)
       CALL section_add_keyword(sub_section, keyword)

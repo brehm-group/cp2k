@@ -671,8 +671,8 @@ CONTAINS
                                                                 init_ok = .TRUE.
       INTEGER(C_INT)                                         :: do_restart_c = 0_C_INT
       INTEGER, DIMENSION(3)                                  :: periodic
-      INTEGER, ALLOCATABLE, DIMENSION(:)                     :: descriptor_list, n_rad,&
-                                                                l_max, kernel_pow
+      INTEGER, ALLOCATABLE, DIMENSION(:)                     :: n_rad, l_max, kernel_pow
+      CHARACTER(LEN=80), DIMENSION(:), ALLOCATABLE           :: descriptor_list
       REAL(kind=dp), ALLOCATABLE, DIMENSION(:)               :: e_atom_ref
       REAL(kind=dp), ALLOCATABLE, DIMENSION(:)               :: r_cutoff, kernel_sigma
       TYPE(cp_logger_type), POINTER                          :: logger
@@ -1070,6 +1070,12 @@ CONTAINS
             END IF
             
          ELSE
+
+            CALL cp_abort(__LOCATION__, &
+                 "Descriptor specification in the cp2k input file is still under "//&
+                 " development. Please use the prokyon input file.")
+
+            
             CALL section_vals_get(descriptor_section, n_repetition=n_descriptors)
          
             ALLOCATE (descriptor_list(n_descriptors))
@@ -1081,23 +1087,24 @@ CONTAINS
          
             DO idesc = 1, n_descriptors
                CALL section_vals_val_get(descriptor_section, "TYPE", i_rep_section=idesc, &
-                    i_val=descriptor_list(idesc))
+                    c_val=descriptor_list(idesc))
                !CALL prokyon_set_param_string(pk_instance, mlff_section, "REF_EXPONENT")
                
-               CALL section_vals_val_get(descriptor_section, "N_RAD", i_rep_section=idesc, &
+               CALL section_vals_val_get(descriptor_section, "NBAS_RAD", i_rep_section=idesc, &
                      i_val=n_rad(idesc))
-               CALL section_vals_val_get(descriptor_section, "L_MAX", i_rep_section=idesc, &
+               CALL section_vals_val_get(descriptor_section, "LMAX", i_rep_section=idesc, &
                      i_val=l_max(idesc))
-               CALL section_vals_val_get(descriptor_section, "R_CUTOFF", i_rep_section=idesc, &
+               CALL section_vals_val_get(descriptor_section, "CUTOFF", i_rep_section=idesc, &
                      r_val=r_cutoff(idesc))
                CALL section_vals_val_get(descriptor_section, "KERNEL_POW", i_rep_section=idesc, &
                      i_val=kernel_pow(idesc))
                CALL section_vals_val_get(descriptor_section, "KERNEL_SIGMA", i_rep_section=idesc, &
                     r_val=kernel_sigma(idesc))               
             END DO
-
+            
             r_cutoff(:) = r_cutoff(:) * prokyon_env%rscale
-            kernel_sigma(:) = kernel_sigma(:) * prokyon_env%rscale
+
+            kernel_sigma(:) = kernel_sigma(:) * cp_unit_from_cp2k(1.0_dp, "kjmol")
          
             ALLOCATE(prokyon_env%descriptor_list(n_descriptors))
             prokyon_env%descriptor_list(:) = descriptor_list
@@ -1116,12 +1123,22 @@ CONTAINS
          
             ALLOCATE(prokyon_env%kernel_sigma(n_descriptors))
             prokyon_env%kernel_sigma(:) = kernel_sigma
+
+            
+
             
             pk_success = prokyon_model_initialize( pk_instance );
             IF (pk_success /= 0_C_INT) THEN
                CALL cp_abort(__LOCATION__, &
                     "Failed to initialize the prokyon model.")
             END IF
+
+            IF (ALLOCATED(descriptor_list)) DEALLOCATE(descriptor_list)
+            IF (ALLOCATED(n_rad)) DEALLOCATE(n_rad)
+            IF (ALLOCATED(l_max)) DEALLOCATE(l_max)
+            IF (ALLOCATED(r_cutoff)) DEALLOCATE(r_cutoff)
+            IF (ALLOCATED(kernel_pow)) DEALLOCATE(kernel_pow)
+            IF (ALLOCATED(kernel_sigma)) DEALLOCATE(kernel_sigma)
          END IF
 
          prokyon_env%n_descriptors = n_descriptors
