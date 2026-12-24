@@ -50,8 +50,7 @@ MODULE prokyon_control_methods
                                               get_qs_kind_set,&
                                               qs_kind_type
    USE cp_subsys_types,                 ONLY: cp_subsys_get,&
-                                              cp_subsys_type
-                                                 
+                                              cp_subsys_type   
    USE message_passing,                 ONLY: mp_para_env_type, mp_para_env_release
    USE, INTRINSIC :: IEEE_ARITHMETIC,   ONLY: ieee_is_finite
 
@@ -649,8 +648,8 @@ CONTAINS
       INTEGER                                                :: natoms, iatom, i, ret, nperiodic,&
                                                                 n_descriptors, idesc, output_unit,&
                                                                 labels_ok, &
-                                                                nkind, ikind !TODO: remove
-      INTEGER                                                :: pk_instance, pk_success, &
+                                                                nkind, ikind, & !TODO: remove
+                                                                pk_instance, pk_success, &
                                                                 natom_kind
       CHARACTER(LEN=6,KIND=C_CHAR), ALLOCATABLE, TARGET      :: names(:)
       TYPE(C_PTR), DIMENSION(:), ALLOCATABLE                 :: c_names
@@ -660,6 +659,7 @@ CONTAINS
       REAL(dp)                                               :: e_offset
       CHARACTER(LEN=2)                                       :: element_symbol
       TYPE(particle_list_type), POINTER                      :: particles
+      TYPE(virial_type), POINTER                             :: virial      
       LOGICAL                                                :: explicit_cur, &
                                                                 explicit_desc, &
                                                                 atomic_e_converged, &
@@ -698,14 +698,14 @@ CONTAINS
       logger => cp_get_default_logger()
       output_unit = cp_logger_get_default_io_unit(logger)
 
+      !TODO get banner from prokyon
+      CALL prokyon_print_banner()
+
       IF (output_unit > 0) THEN
       WRITE (output_unit, '(T2,A)') &
            'PROKYON| Initializing a prokyon environment from CP2K subsys'
       END IF
-
-      !TODO get banner from prokyon
-      !CALL prokyon_print_banner()
-
+      
       ALLOCATE(prokyon_env)
 
       !-----------------------------------------------------------------------
@@ -714,7 +714,7 @@ CONTAINS
 
       CALL get_qs_env(qs_env=qs_env, subsys=subsys, cell=cell, natom=natoms, &
       atomic_kind_set=atomic_kind_set)
-      CALL qs_subsys_get(subsys, particles=particles)
+      CALL qs_subsys_get(subsys, particles=particles, virial=virial)
       CALL get_cell(cell=cell, periodic=periodic)
       
       prokyon_env%para_env => para_env
@@ -767,7 +767,14 @@ CONTAINS
       CALL section_vals_val_get(mlff_section, "FIT", l_val=prokyon_env%do_fitting)
 
       CALL section_vals_val_get(mlff_section, "PREDICT_STRESS", &
-                                l_val=prokyon_env%do_stress)
+           l_val=prokyon_env%do_stress)
+
+      IF (prokyon_env%do_stress) THEN
+         IF (virial%pv_numer) THEN
+            CALL cp_abort(__LOCATION__, "To predict the stress tensor with prokyon, "//&
+                 "STRESS = ANALYTICAL is required.")
+         END IF
+      END IF
 
       !-----------------------------------------------------------------------
       ! Calculate isolated atomic reference energies and send offset to prokyon
