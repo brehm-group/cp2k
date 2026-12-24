@@ -511,7 +511,7 @@ list(
   pme_tools.F
   population_analyses.F
   prokyon_control_methods.F
-  prokyon_interface_types.F  
+  prokyon_interface_types.F
   lattice_preconditioner_operator.F
   low_rank_preconditioner_model.F
   preconditioner_apply.F
