@@ -691,6 +691,7 @@ def cmake_options(profile: str, version: str) -> tuple[str, list[str], str]:
                 "-DCP2K_USE_SKALA_FTORCH=OFF",
                 "-DCP2K_USE_OPENPMD=OFF",
                 "-DCP2K_USE_SIRIUS=OFF",
+                "-DCP2K_USE_PROKYON=OFF",
             ],
             "",
         )
@@ -740,6 +741,7 @@ def cmake_options(profile: str, version: str) -> tuple[str, list[str], str]:
                 "-DCP2K_USE_GAUXC=OFF",
                 "-DCP2K_USE_SKALA_FTORCH=OFF",
                 "-DCP2K_USE_OPENPMD=OFF",
+                "-DCP2K_USE_PROKYON=OFF",
             ],
             "",
         )
