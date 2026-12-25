@@ -96,6 +96,16 @@ CONTAINS
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
+      CALL keyword_create(keyword, __LOCATION__, name="ENERGY_OFFSET", &
+                          description="Use the sum of the isolated-atom energies as energy offset. If"//&
+                          " .FALSE., the offset is taken from the Prokyon input file (energy_offset) or"//&
+                          " chosen by Prokyon in the first reference step. A restarted model keeps its"//&
+                          " offset.", &
+                          default_l_val=.FALSE., &
+                          lone_keyword_l_val=.TRUE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
       CALL keyword_create(keyword, __LOCATION__, name="PREDICT_STRESS", &
                           description="Use the ML model to predict the stress tensor. Required if "//&
                                       "STRESS_TENSOR is ANALYTICAL, for example in NPT or "//&
@@ -252,7 +262,7 @@ CONTAINS
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="RESTART_FILE", &
-                          description="Name of the restart file. The default is <PROJECT>-prokyon.restart."//&
+                          description="Name of the restart file. The default is PROJECT_NAME-prokyon.restart."//&
                           " It is read if RESTART is set, and written during the training. Without"//&
                           " RESTART, a new file is started and an existing one is renamed.", &
                           usage="RESTART_FILE <FILENAME>", &
@@ -273,7 +283,7 @@ CONTAINS
 
       CALL keyword_create(keyword, __LOCATION__, name="OUTPUT_FILE", &
                           description="Name of the Prokyon log file. The default is"//&
-                          " <PROJECT>_prokyonLog.log. It contains all messages of Prokyon. Errors and"//&
+                          " PROJECT_NAME_prokyonLog.log. It contains all messages of Prokyon. Errors and"//&
                           " warnings are also printed in the CP2K output, the other messages only if"//&
                           " PRINT_LEVEL is HIGH or DEBUG.", &
                           usage="OUTPUT_FILE <FILENAME>", &

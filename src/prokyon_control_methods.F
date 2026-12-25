@@ -720,7 +720,7 @@ CONTAINS
       CHARACTER(LEN=2)                                       :: element_symbol
       TYPE(particle_list_type), POINTER                      :: particles
       TYPE(virial_type), POINTER                             :: virial      
-      LOGICAL                                                :: atomic_e_converged, &
+      LOGICAL                                                :: atomic_e_converged, send_energy_offset, &
                                                                 keyword_explicit, ghost, floating
       INTEGER(C_INT)                                         :: do_restart_c = 0_C_INT
       INTEGER(C_INT)                                         :: n_frames
@@ -841,11 +841,13 @@ CONTAINS
       END IF
 
       !-----------------------------------------------------------------------
-      ! Calculate isolated atomic reference energies and send offset to Prokyon
+      ! Calculate the energies of the isolated atoms and their sum
       !-----------------------------------------------------------------------
 
       CALL section_vals_val_get(mlff_section, "PREDICT_ENERGY", &
                                 l_val=prokyon_env%do_energy)
+
+      CALL section_vals_val_get(mlff_section, "ENERGY_OFFSET", l_val=send_energy_offset)
 
       e_offset = 0.0_dp
 
@@ -860,8 +862,11 @@ CONTAINS
 
          IF (atomic_e_converged) THEN
             e_offset = e_offset * cp_unit_from_cp2k(1.0_dp, "kjmol")
+         ELSE IF (send_energy_offset) THEN
+            CALL cp_warn(__LOCATION__, "ENERGY_OFFSET is ignored, because the energies of the"// &
+                         " isolated atoms are not available.")
          END IF
-         
+
       END IF
 
       !-----------------------------------------------------------------------
@@ -1017,7 +1022,7 @@ CONTAINS
          CALL prokyon_check(pk_success, __LOCATION__, &
                             "Failed to set predict_energy in Prokyon.", pk_instance)
 
-         IF (prokyon_env%do_energy .AND. atomic_e_converged) THEN
+         IF (prokyon_env%do_energy .AND. atomic_e_converged .AND. send_energy_offset) THEN
             pk_success = prokyon_set_energy_offset( &
                pk_instance, REAL(e_offset, C_DOUBLE))
             CALL prokyon_check(pk_success, __LOCATION__, &
@@ -2124,7 +2129,7 @@ CONTAINS
          IF (.NOT. has_atomic_energy(qs_kind_set(ikind), rel_control)) THEN
             CALL cp_warn(__LOCATION__, "The energy of the isolated atom "// &
                          TRIM(qs_kind_set(ikind)%name)//" cannot be calculated for this method or"// &
-                         " potential. Prokyon chooses the energy offset itself.")
+                         " potential. The energies of the isolated atoms are not sent to Prokyon.")
             RETURN
          END IF
       END DO
@@ -2145,8 +2150,8 @@ CONTAINS
          SELECT CASE (hf_potential)
          CASE (do_potential_gaussian, do_potential_id, do_potential_mix_lg)
             CALL cp_warn(__LOCATION__, "The energies of the isolated atoms cannot be calculated for"// &
-                         " this INTERACTION_POTENTIAL of the Hartree-Fock exchange. Prokyon chooses"// &
-                         " the energy offset itself.")
+                         " this INTERACTION_POTENTIAL of the Hartree-Fock exchange. They are not sent"// &
+                         " to Prokyon.")
             RETURN
          END SELECT
       END IF
@@ -2210,8 +2215,8 @@ CONTAINS
                   "PROKYON| ----------------------------------------------------------------------"
             END IF
             CALL cp_warn(__LOCATION__, "The energy of the isolated atom "// &
-                         TRIM(qs_kind_set(ikind)%name)//" did not converge. Prokyon chooses the"// &
-                         " energy offset itself.")
+                         TRIM(qs_kind_set(ikind)%name)//" did not converge. The energies of the"// &
+                         " isolated atoms are not sent to Prokyon.")
             CALL section_vals_release(xc_section_atom)
             RETURN
          END IF
