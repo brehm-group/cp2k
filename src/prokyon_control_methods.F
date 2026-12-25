@@ -55,6 +55,9 @@ MODULE prokyon_control_methods
    USE cp_subsys_types,                 ONLY: cp_subsys_get,&
                                               cp_subsys_type   
    USE message_passing,                 ONLY: mp_para_env_type, mp_para_env_release
+   USE molecule_kind_types,             ONLY: fixd_constraint_type,&
+                                              get_molecule_kind,&
+                                              molecule_kind_type
    USE rel_control_types,               ONLY: rel_control_type
    USE, INTRINSIC :: IEEE_ARITHMETIC,   ONLY: ieee_is_finite
 
@@ -255,8 +258,31 @@ MODULE prokyon_control_methods
       INTEGER(C_INT) :: rc
     END FUNCTION
 
+    FUNCTION prokyon_set_frozen_atoms(instance, nidx, pidx) &
+        RESULT(rc) BIND(C, NAME="prokyon_set_frozen_atoms")
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance, nidx
+      INTEGER(C_INT), INTENT(IN) :: pidx(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_set_isolated_atom_energies(instance, nval, pval) &
+        RESULT(rc) BIND(C, NAME="prokyon_set_isolated_atom_energies")
+      IMPORT :: C_INT, C_DOUBLE
+      INTEGER(C_INT), VALUE :: instance, nval
+      REAL(C_DOUBLE), INTENT(IN) :: pval(*)
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
     FUNCTION prokyon_next_snapshot(instance) &
         RESULT(rc) BIND(C, NAME="prokyon_next_snapshot")
+      IMPORT :: C_INT
+      INTEGER(C_INT), VALUE :: instance
+      INTEGER(C_INT) :: rc
+    END FUNCTION
+
+    FUNCTION prokyon_preview_snapshot(instance) &
+        RESULT(rc) BIND(C, NAME="prokyon_preview_snapshot")
       IMPORT :: C_INT
       INTEGER(C_INT), VALUE :: instance
       INTEGER(C_INT) :: rc
@@ -688,6 +714,7 @@ CONTAINS
       CHARACTER(LEN=6,KIND=C_CHAR), ALLOCATABLE, TARGET      :: names(:)
       TYPE(C_PTR), DIMENSION(:), ALLOCATABLE                 :: c_names
       TYPE(qs_subsys_type), POINTER                          :: subsys
+      TYPE(cp_subsys_type), POINTER                          :: cp_subsys
       TYPE(cell_type), POINTER                               :: cell
       REAL(dp)                                               :: e_offset, max_memory
       CHARACTER(LEN=2)                                       :: element_symbol
@@ -712,7 +739,7 @@ CONTAINS
 
 !   ------------------------------------------------------------------------
 
-      NULLIFY (prokyon_env, particles, subsys, cell)
+      NULLIFY (prokyon_env, particles, subsys, cp_subsys, cell)
 
       logger => cp_get_default_logger()
       output_unit = cp_logger_get_default_io_unit(logger)
@@ -738,7 +765,7 @@ CONTAINS
       ! Get sybsys-related data
       !-----------------------------------------------------------------------
 
-      CALL get_qs_env(qs_env=qs_env, subsys=subsys, cell=cell, natom=natoms, &
+      CALL get_qs_env(qs_env=qs_env, subsys=subsys, cp_subsys=cp_subsys, cell=cell, natom=natoms, &
                       atomic_kind_set=atomic_kind_set, qs_kind_set=qs_kind_set)
       CALL qs_subsys_get(subsys, particles=particles, virial=virial)
       CALL get_cell(cell=cell, periodic=periodic)
@@ -970,6 +997,12 @@ CONTAINS
          CALL prokyon_check(pk_success, __LOCATION__, &
                             "Failed to set Prokyon periodic boundary conditions.", pk_instance)
 
+         CALL prokyon_send_frozen_atoms(pk_instance, subsys, natoms)
+
+         IF (prokyon_env%do_energy .AND. atomic_e_converged) THEN
+            CALL prokyon_send_isolated_atom_energies(pk_instance, particles, e_atom_ref)
+         END IF
+
          pk_success = prokyon_model_select( pk_instance, C_CHAR_"xflare"//C_NULL_CHAR );
          CALL prokyon_check(pk_success, __LOCATION__, "Failed to set Prokyon model type.", pk_instance)
 
@@ -1056,6 +1089,12 @@ CONTAINS
 
          CALL prokyon_send_kernels(pk_instance, mlff_section)
 
+         ! Prokyon shortens the tabulated bond lengths of the ZBL repulsion if bonds in the first structure are shorter
+         pk_success = prokyon_preview_snapshot(pk_instance)
+         CALL prokyon_check(pk_success, __LOCATION__, &
+                            "Failed to start the preview snapshot in Prokyon.", pk_instance)
+         CALL prokyon_send_geometry(prokyon_env, cp_subsys)
+
          pk_success = prokyon_model_initialize( pk_instance );
          CALL prokyon_check(pk_success, __LOCATION__, &
                             "Failed to initialize the Prokyon model.", pk_instance)
@@ -1113,15 +1152,13 @@ CONTAINS
 
 #if defined(__PROKYON)
       INTEGER                                             :: output_unit, pk_success
-      TYPE(particle_list_type), POINTER                   :: particles
-      TYPE(cell_type), POINTER                            :: cell
       TYPE(cp_logger_type), POINTER                       :: logger
 
       CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_send_structure'
 
 !   ------------------------------------------------------------------------
 
-      NULLIFY(particles, cell, logger)
+      NULLIFY(logger)
 
       !prokyon_env%md_step = prokyon_env%md_step + 1
       prokyon_env%md_step = sim_step
@@ -1135,22 +1172,7 @@ CONTAINS
       CALL prokyon_check(pk_success, __LOCATION__, &
                          "Failed to send next_snapshot to Prokyon.", prokyon_env%pk_instance)
 
-      !IF (prokyon_env%md_step == 0 .OR. prokyon_env%do_stress) THEN
-      cell => subsys%cell
-      prokyon_env%cell(:,:) = cell%hmat(:,:) * prokyon_env%rscale
-      pk_success = prokyon_set_cell_vectors( prokyon_env%pk_instance, 9_C_INT, &
-           prokyon_env%cell );
-      CALL prokyon_check(pk_success, __LOCATION__, &
-                         "Failed to set cell vectors in Prokyon.", prokyon_env%pk_instance)
-      !END IF
-    
-      particles => prokyon_env%particles
-      CALL pack_subsys_particles(subsys=subsys, r=prokyon_env%coords)
-      prokyon_env%coords(:) = prokyon_env%rscale * prokyon_env%coords(:)
-
-      pk_success = prokyon_send_positions( prokyon_env%pk_instance, particles%n_els * 3, prokyon_env%coords );
-      CALL prokyon_check(pk_success, __LOCATION__, &
-                         "Failed to send atom positions to Prokyon.", prokyon_env%pk_instance)
+      CALL prokyon_send_geometry(prokyon_env, subsys)
 
       pk_success = prokyon_set_step_number( prokyon_env%pk_instance, prokyon_env%md_step );
       CALL prokyon_check(pk_success, __LOCATION__, &
@@ -1397,6 +1419,31 @@ CONTAINS
 
 #if defined(__PROKYON)
 ! **************************************************************************************************
+!> \brief Send the cell and the positions for the current snapshot to Prokyon. Only called on the
+!>        source rank.
+!> \param prokyon_env the Prokyon environment
+!> \param subsys the current structure
+! **************************************************************************************************
+   SUBROUTINE prokyon_send_geometry(prokyon_env, subsys)
+      TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      TYPE(cp_subsys_type), POINTER                       :: subsys
+
+      INTEGER(C_INT)                                      :: pk_success
+
+      prokyon_env%cell(:, :) = subsys%cell%hmat(:, :)*prokyon_env%rscale
+      pk_success = prokyon_set_cell_vectors(prokyon_env%pk_instance, 9_C_INT, prokyon_env%cell)
+      CALL prokyon_check(pk_success, __LOCATION__, &
+                         "Failed to set cell vectors in Prokyon.", prokyon_env%pk_instance)
+
+      CALL pack_subsys_particles(subsys=subsys, r=prokyon_env%coords)
+      prokyon_env%coords(:) = prokyon_env%coords(:)*prokyon_env%rscale
+      pk_success = prokyon_send_positions(prokyon_env%pk_instance, 3*prokyon_env%n_atoms, prokyon_env%coords)
+      CALL prokyon_check(pk_success, __LOCATION__, &
+                         "Failed to send atom positions to Prokyon.", prokyon_env%pk_instance)
+
+   END SUBROUTINE prokyon_send_geometry
+
+! **************************************************************************************************
 !> \brief Stop if a call to Prokyon failed, and print the reason given by Prokyon
 !> \param pk_success the return code of the call
 !> \param location where the call was made
@@ -1562,6 +1609,73 @@ CONTAINS
       END IF
 
    END SUBROUTINE prokyon_next_line
+
+! **************************************************************************************************
+!> \brief Send the list of frozen atoms (FIXED_ATOMS) to Prokyon. Atoms that can still move, because
+!>        they are only restrained or fixed in some directions, are left out.
+!> \param pk_instance the Prokyon instance
+!> \param subsys the Quickstep subsystem
+!> \param natoms the number of atoms
+! **************************************************************************************************
+   SUBROUTINE prokyon_send_frozen_atoms(pk_instance, subsys, natoms)
+      INTEGER, INTENT(IN)                                  :: pk_instance
+      TYPE(qs_subsys_type), POINTER                        :: subsys
+      INTEGER, INTENT(IN)                                  :: natoms
+
+      INTEGER                                              :: i, ikind, n_frozen
+      INTEGER(C_INT)                                       :: pk_success
+      INTEGER(C_INT), ALLOCATABLE, DIMENSION(:)            :: frozen
+      TYPE(fixd_constraint_type), DIMENSION(:), POINTER    :: fixd_list
+      TYPE(molecule_kind_type), DIMENSION(:), POINTER      :: molecule_kind_set
+
+      NULLIFY (molecule_kind_set)
+      CALL qs_subsys_get(subsys, molecule_kind_set=molecule_kind_set)
+
+      ALLOCATE (frozen(natoms))
+      n_frozen = 0
+      DO ikind = 1, SIZE(molecule_kind_set)
+         NULLIFY (fixd_list)
+         CALL get_molecule_kind(molecule_kind_set(ikind), fixd_list=fixd_list)
+         IF (.NOT. ASSOCIATED(fixd_list)) CYCLE
+         DO i = 1, SIZE(fixd_list)
+            IF (fixd_list(i)%restraint%active .OR. fixd_list(i)%itype /= use_perd_xyz) CYCLE
+            n_frozen = n_frozen + 1
+            frozen(n_frozen) = fixd_list(i)%fixd - 1 ! Prokyon counts from 0
+         END DO
+      END DO
+
+      pk_success = prokyon_set_frozen_atoms(pk_instance, n_frozen, frozen)
+      CALL prokyon_check(pk_success, __LOCATION__, &
+                         "Failed to send the frozen atoms to Prokyon.", pk_instance)
+
+   END SUBROUTINE prokyon_send_frozen_atoms
+
+! **************************************************************************************************
+!> \brief Send the energies of the isolated atoms to Prokyon, one per atom
+!> \param pk_instance the Prokyon instance
+!> \param particles the atoms, in the same order as the labels
+!> \param atomic_energies the energies [Ha], indexed by kind
+! **************************************************************************************************
+   SUBROUTINE prokyon_send_isolated_atom_energies(pk_instance, particles, atomic_energies)
+      INTEGER, INTENT(IN)                                  :: pk_instance
+      TYPE(particle_list_type), POINTER                    :: particles
+      REAL(KIND=dp), DIMENSION(:), INTENT(IN)              :: atomic_energies
+
+      INTEGER                                              :: iatom, ikind
+      INTEGER(C_INT)                                       :: pk_success
+      REAL(C_DOUBLE), ALLOCATABLE, DIMENSION(:)            :: energies
+
+      ALLOCATE (energies(particles%n_els))
+      DO iatom = 1, particles%n_els
+         CALL get_atomic_kind(particles%els(iatom)%atomic_kind, kind_number=ikind)
+         energies(iatom) = cp_unit_from_cp2k(atomic_energies(ikind), "kjmol")
+      END DO
+
+      pk_success = prokyon_set_isolated_atom_energies(pk_instance, particles%n_els, energies)
+      CALL prokyon_check(pk_success, __LOCATION__, &
+                         "Failed to send the energies of the isolated atoms to Prokyon.", pk_instance)
+
+   END SUBROUTINE prokyon_send_isolated_atom_energies
 
 ! **************************************************************************************************
 !> \brief Get the number and the labels of the species from Prokyon. Called once, on the source rank,
