@@ -12,9 +12,6 @@
 ! **************************************************************************************************
 MODULE input_cp2k_prokyon
 
-   !USE bibliography,                    ONLY: 
-   USE cp_output_handling,              ONLY: cp_print_key_section_create,&
-                                              medium_print_level
    USE cp_units,                        ONLY: cp_unit_to_cp2k
    USE input_keyword_types,             ONLY: keyword_create,&
                                               keyword_release,&
@@ -57,7 +54,9 @@ CONTAINS
       CALL section_create(section, __LOCATION__, name="OTF_MLFF", &
                           description="Section controlling on-the-fly training of a machine-learning force"//&
                           " field. Model parameters that are not set here are taken from the Prokyon"//&
-                          " input file (see INPUT_FILE) or from the defaults of Prokyon.", &
+                          " input file (see INPUT_FILE) or from the defaults of Prokyon."//&
+                          " Electronic properties, for example charges, dipole moments or cube files,"//&
+                          " are only calculated in reference steps.", &
                           repeats=.FALSE.)
 
       NULLIFY (keyword)
@@ -304,199 +303,179 @@ CONTAINS
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
-      ! CALL keyword_create(keyword, __LOCATION__, name="OPTHYP_MAXSTEPS", &
-      !                     description="Maximum number of optimization steps.", &
-      !                     usage="OPTHYP_MAXSTEPS {INTEGER}", &
-      !                     default_i_val=40_int_4, &
-      !                     repeats=.FALSE.)                          
-      ! CALL section_add_keyword(section, keyword)
-      ! CALL keyword_release(keyword)
-
-      ! CALL keyword_create(keyword, __LOCATION__, name="OPTHYP_THRESH", &
-      !                     description="Optimizer convergence threshold.", &
-      !                     usage="OPTHYP_THRESH {REAL}", &
-      !                     default_r_val=10.0_dp, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(section, keyword)
-      ! CALL keyword_release(keyword)
-
-      ! CALL keyword_create(keyword, __LOCATION__, name="OPTHYP_RTRUST", &
-      !                     description="Optimizer convergence threshold.", &
-      !                     usage="OPTHYP_RTRUST {REAL}", &
-      !                     default_r_val=0.1_dp, &
-      !                     repeats=.FALSE.)                          
-      ! CALL section_add_keyword(section, keyword)
-      ! CALL keyword_release(keyword)
-
-      !ToDo provide reference(s) for the descriptors and the kernel
       NULLIFY (sub_section)
-      NULLIFY (keyword)
-      CALL section_create(sub_section, __LOCATION__, name="DESCRIPTOR", &
-           description="Warning: This feature is still under development."//&
-                       " For now, please skip this subsection and use the"//&
-                       " Prokyon input file."//&
-                       NEW_LINE('A')//&
-                       "Add a descriptor to the model. Can be repeated to"//&
-                       " use multiple descriptors."//&
-                       " If not specified, the defaults will be used or read from the"//&
-                       " Prokyon input file.", &
-                       repeats=.TRUE., n_keywords=6)
-
-      CALL keyword_create(keyword, __LOCATION__, name="TYPE", &
-           description="Specify the descriptor to be used. Currently supported values: "//&
-                        "B1, B2, B2_SIMPLE, B2_NORM, B3, 2Body, 3Body, 3Body_w, 4Body. "//&
-                        "The recommended (default) choice is B1 and B2 together. "//&
-                        "Consult the Prokyon documentation for an up-to-date list of descriptors "//&
-                        "and their recommended settings.", &
-                        repeats=.FALSE., &
-                        usage="TYPE <DESCRIPTOR NAME>", &
-                        type_of_var=lchar_t)
-      CALL section_add_keyword(sub_section, keyword)
-      CALL keyword_release(keyword)
-
-      CALL keyword_create(keyword, __LOCATION__, name="NBAS_RAD", &
-                          description="Number of radial basis functions", &
-                          usage="NBAS_RAD {INTEGER}", &
-                          default_i_val=12_int_4, &
-                          repeats=.FALSE.)
-      CALL section_add_keyword(sub_section, keyword)
-      CALL keyword_release(keyword)
-
-      CALL keyword_create(keyword, __LOCATION__, name="LMAX", &
-                          description="Maximum angular momentum", &
-                          usage="LMAX {INTEGER}", &
-                          default_i_val=3_int_4, &
-                          repeats=.FALSE.)
-      CALL section_add_keyword(sub_section, keyword)
-      CALL keyword_release(keyword)      
-
-      CALL keyword_create(keyword, __LOCATION__, name="CUTOFF", &
-                          description="Radial cutoff for constructing the ACE descriptors", &
-                          usage="CUTOFF {REAL}", &
-                          default_r_val=cp_unit_to_cp2k(value=3.7_dp, unit_str="angstrom"), &
-                          unit_str="angstrom",&
-                          repeats=.FALSE.)
-      CALL section_add_keyword(sub_section, keyword)
-      CALL keyword_release(keyword)
-
-      CALL keyword_create(keyword, __LOCATION__, name="KERNEL_SIGMA", &
-                          description="Specify the sigma value of the associated normalized dot product kernel.", &
-                          usage="KERNEL_SIGMA {REAL}", &
-                          default_r_val=cp_unit_to_cp2k(value=100.0_dp, unit_str="kjmol"), &
-                          unit_str="kjmol",&
-                          repeats=.FALSE.)
-      CALL section_add_keyword(sub_section, keyword)
-      CALL keyword_release(keyword)
-
-      CALL keyword_create(keyword, __LOCATION__, name="KERNEL_POW", &
-                          description="Specify the exponent of the associated normalized dot product kernel.", &
-                          usage="KERNEL_POW {INTEGER}", &
-                          enum_i_vals=[1, 2, 3, 4], &
-                          enum_c_vals=["1", "2", "3", "4"], &
-                          default_i_val=2_int_4, &
-                          repeats=.FALSE.)
-      CALL section_add_keyword(sub_section, keyword)
-      CALL keyword_release(keyword)
-
+      CALL create_kernel_section(sub_section)
       CALL section_add_subsection(section, sub_section)
       CALL section_release(sub_section)
 
-      ! !ToDo provide the citations
-      ! NULLIFY (sub_section)
-      ! NULLIFY (keyword)
-      ! CALL section_create(sub_section, __LOCATION__, name="CUR", &
-      !                     description="Sparsify the GPR model using CUR. This removes the atomic"//&
-      !                                 "environments that are most strongly correlated with the weakest"//&
-      !                                 "eigenvectors of the sparse total kernel.",&
-      !                     repeats=.FALSE.)
-
-      ! CALL keyword_create(keyword, __LOCATION__, name="_SECTION_PARAMETERS_", &
-      !                     description="Activate the CUR sparsification", &
-      !                     usage="&CUR T", &
-      !                     default_l_val=.FALSE., &
-      !                     lone_keyword_l_val=.TRUE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
-
-      ! CALL keyword_create(keyword, __LOCATION__, name="N_LOW", &
-      !                     description="Maximum number of sparse environments to remove with CUR (default: 200)",&
-      !                     usage="N_LOW {INTEGER}", &                          
-      !                     default_i_val=200_int_4, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
-
-      ! CALL keyword_create(keyword, __LOCATION__, name="BUFFER", &
-      !                     description="Minimum number of newly collected sparse environments before"//&
-      !                                  " triggering a CUR sparsification (default: 100)",&
-      !                     usage="BUFFER {INTEGER}", &
-      !                     default_i_val=100_int_4, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
-
-      ! CALL keyword_create(keyword, __LOCATION__, name="L_SCORE", &
-      !                     description="Eigenvalue cutoff for removing sparse environments (default: 1.0E-08)",&
-      !                     usage="L_SCORE {REAL}", &
-      !                     default_r_val=1.0E-08_dp, &
-      !                     repeats=.FALSE.)
-      ! CALL section_add_keyword(sub_section, keyword)
-      ! CALL keyword_release(keyword)
-
-      ! CALL section_add_subsection(section, sub_section)
-      ! CALL section_release(sub_section)
-
    END SUBROUTINE create_otf_mlff_section
 
-!~ ! **************************************************************************************************
-!~ !> \brief Creates the print section
-!~ !> \param section the section to create
-!~ !> \date   2025-20-09
-!~ !> \author Hossam Elgabarty (hossam.elgabarty@upb.de)
-!~ ! **************************************************************************************************
-!~    SUBROUTINE create_onfly_mlff_print_section(section)
-!~       TYPE(section_type), POINTER                        :: section
+! **************************************************************************************************
+!> \brief Creates the input section KERNEL, which adds a kernel to the ML model
+!> \param section the section to create
+! **************************************************************************************************
+   SUBROUTINE create_kernel_section(section)
+      TYPE(section_type), POINTER                        :: section
 
-!~       TYPE(keyword_type), POINTER                        :: keyword
-!~       TYPE(section_type), POINTER                        :: print_key
+      TYPE(keyword_type), POINTER                        :: keyword
+      TYPE(section_type), POINTER                        :: sub_section
 
-!~       CPASSERT(.NOT. ASSOCIATED(section))
-!~       CALL section_create(section, __LOCATION__, name="PRINT", &
-!~                           description="Section of possible print output from Prokyon.", &
-!~                           n_keywords=0, n_subsections=5, repeats=.FALSE.)
+      CPASSERT(.NOT. ASSOCIATED(section))
+      !ToDo provide reference(s) for the descriptors and the kernel
+      CALL section_create(section, __LOCATION__, name="KERNEL", &
+                          description="Adds a normalized dot product kernel to the ML model. Can be"//&
+                          " repeated to combine several kernels, each with its own descriptor."//&
+                          " All kernels in the Prokyon input file are then ignored. Without this"//&
+                          " section, the kernels are taken from the Prokyon input file or from the"//&
+                          " defaults of Prokyon, which are one kernel with a B2 descriptor and one"//&
+                          " with a B1 descriptor.", &
+                          n_keywords=6, n_subsections=1, repeats=.TRUE.)
 
-!~       NULLIFY (print_key, keyword)
+      NULLIFY (keyword, sub_section)
 
-!~       CALL cp_print_key_section_create(print_key, __LOCATION__, "ENERGIES", &
-!~                                        description="Controls the printing of the MLFF energies.", &
-!~                                        print_level=medium_print_level, common_iter_levels=1)
-!~       CALL section_add_subsection(section, print_key)
-!~       CALL section_release(print_key)
+      CALL keyword_create(keyword, __LOCATION__, name="POWER", &
+                          description="Exponent of the kernel", &
+                          usage="POWER 2", &
+                          default_i_val=2_int_4, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
 
-!~       CALL cp_print_key_section_create(print_key, __LOCATION__, "FORCES", &
-!~                                        description="Controls the printing of the MLFF forces.", &
-!~                                        print_level=medium_print_level, common_iter_levels=1)
-!~       CALL section_add_subsection(section, print_key)
-!~       CALL section_release(print_key)
+      CALL keyword_create(keyword, __LOCATION__, name="SIGMA", &
+                          description="Signal amplitude of the kernel. This is only the starting value if"//&
+                          " the hyperparameters are optimized (see OPTIMIZE_HYPS). The default is"//&
+                          " 200 kJ/mol for B1 and 100 kJ/mol for B2 and B3.", &
+                          usage="SIGMA 100.0", &
+                          type_of_var=real_t, &
+                          unit_str="kjmol", &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
 
-!~       CALL cp_print_key_section_create(print_key, __LOCATION__, "FORCES_SIGMA", &
-!~                                        description="Controls the printing of the STD per atom of the MLFF forces.", &
-!~                                        print_level=medium_print_level, common_iter_levels=1)
-!~       CALL section_add_subsection(section, print_key)
-!~       CALL section_release(print_key)
+      CALL keyword_create(keyword, __LOCATION__, name="ENV_THRESH", &
+                          description="Force uncertainty threshold for adding the atom environments of a"//&
+                          " reference step to this kernel. The default is 20 kJ/mol/angstrom for B1,"//&
+                          " 10 for B2 and 15 for B3.", &
+                          usage="ENV_THRESH 10.0", &
+                          type_of_var=real_t, &
+                          unit_str="kjmol*angstrom^-1", &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
 
-!~       CALL cp_print_key_section_create(print_key, __LOCATION__, "EXTRAPOLATION", &
-!~                                        description="If activated, output structures with high uncertainty "// &
-!~                                        "in xyz-format", &
-!~                                        print_level=medium_print_level, common_iter_levels=1)
-!~       CALL section_add_subsection(section, print_key)
-!~       CALL section_release(print_key)
+      CALL keyword_create(keyword, __LOCATION__, name="ENV_BUFFER", &
+                          description="Number of new atom environments in this kernel after which redundant"//&
+                          " ones are removed with a CUR sparsification. NENVS_AVG and NENVS_MIN set how"//&
+                          " many are kept.", &
+                          usage="ENV_BUFFER 400", &
+                          default_i_val=400_int_4, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
 
-!~       CALL cp_print_key_section_create(print_key, __LOCATION__, "SUM_FORCE", &
-!~                                        description="If activated, output summed force over specified atoms. "// &
-!~                                        "Used in Green-Kubo relation for friction at liquid-solid interfaces.", &
-!~                                        print_level=medium_print_level, common_iter_levels=1)
+      CALL keyword_create(keyword, __LOCATION__, name="NENVS_AVG", &
+                          description="Average number of atom environments per element that are kept in the"//&
+                          " CUR sparsification. More are kept for elements with many atoms and fewer for"//&
+                          " elements with few atoms. If set to 0, NENVS_MIN is used for all elements."//&
+                          " The default is 1200 for B1, 2400 for B2 and 1500 for B3.", &
+                          usage="NENVS_AVG 2400", &
+                          type_of_var=integer_t, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
 
-!~    END SUBROUTINE create_onfly_mlff_print_section
+      CALL keyword_create(keyword, __LOCATION__, name="NENVS_MIN", &
+                          description="Number of atom environments that are kept at least for each element"//&
+                          " in the CUR sparsification. The default is 400 for B1, 800 for B2 and 500 for"//&
+                          " B3.", &
+                          usage="NENVS_MIN 800", &
+                          type_of_var=integer_t, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+      CALL create_descriptor_section(sub_section)
+      CALL section_add_subsection(section, sub_section)
+      CALL section_release(sub_section)
+
+   END SUBROUTINE create_kernel_section
+
+! **************************************************************************************************
+!> \brief Creates the input section DESCRIPTOR, which sets the descriptor of a kernel
+!> \param section the section to create
+! **************************************************************************************************
+   SUBROUTINE create_descriptor_section(section)
+      TYPE(section_type), POINTER                        :: section
+
+      TYPE(keyword_type), POINTER                        :: keyword
+
+      CPASSERT(.NOT. ASSOCIATED(section))
+      CALL section_create(section, __LOCATION__, name="DESCRIPTOR", &
+                          description="Atomic cluster expansion (ACE) descriptor of the kernel. This section"//&
+                          " is required for each kernel.", &
+                          n_keywords=6, n_subsections=0, repeats=.FALSE.)
+
+      NULLIFY (keyword)
+
+      CALL keyword_create(keyword, __LOCATION__, name="TYPE", &
+                          description="Type of the descriptor: B1 (two-body), B2 (three-body) or"//&
+                          " B3 (four-body)", &
+                          usage="TYPE B2", &
+                          default_lc_val="B2", &
+                          type_of_var=lchar_t, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+      CALL keyword_create(keyword, __LOCATION__, name="LMAX", &
+                          description="Maximum angular momentum. Not allowed for B1, which has no angular part.", &
+                          usage="LMAX 3", &
+                          default_i_val=3_int_4, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+      CALL keyword_create(keyword, __LOCATION__, name="CUTOFF_MODE", &
+                          description="UNIFORM: one cutoff for all elements. NEIGHBOR: one cutoff for each"//&
+                          " element as a neighbor.", &
+                          usage="CUTOFF_MODE NEIGHBOR", &
+                          default_lc_val="UNIFORM", &
+                          type_of_var=lchar_t, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+      CALL keyword_create(keyword, __LOCATION__, name="CUTOFF", &
+                          description="Cutoff radius of the descriptor. CUTOFF_MODE NEIGHBOR needs one value"//&
+                          " per element, in the order in which the elements first appear in the"//&
+                          " coordinates. The default is 7.0 angstrom for B1, 3.8 for B2 and 2.8 for B3.", &
+                          usage="CUTOFF 3.8", &
+                          type_of_var=real_t, n_var=-1, &
+                          unit_str="angstrom", &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+      CALL keyword_create(keyword, __LOCATION__, name="NBAS_RAD_MODE", &
+                          description="UNIFORM: the same number of radial basis functions for all elements."//&
+                          " NEIGHBOR: one number for each element as a neighbor.", &
+                          usage="NBAS_RAD_MODE NEIGHBOR", &
+                          default_lc_val="UNIFORM", &
+                          type_of_var=lchar_t, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+      CALL keyword_create(keyword, __LOCATION__, name="NBAS_RAD", &
+                          description="Number of radial basis functions. NBAS_RAD_MODE NEIGHBOR needs one"//&
+                          " value per element, in the same order as for CUTOFF. The default is 12 for B1,"//&
+                          " 8 for B2 and 6 for B3.", &
+                          usage="NBAS_RAD 8", &
+                          type_of_var=integer_t, n_var=-1, &
+                          repeats=.FALSE.)
+      CALL section_add_keyword(section, keyword)
+      CALL keyword_release(keyword)
+
+   END SUBROUTINE create_descriptor_section
 
 END MODULE input_cp2k_prokyon

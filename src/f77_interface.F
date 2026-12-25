@@ -871,7 +871,8 @@ CONTAINS
             otf_mlff_section  => section_vals_get_subs_vals(force_env_section, "OTF_MLFF")
             CALL section_vals_val_get(otf_mlff_section, "_SECTION_PARAMETERS_", l_val=do_otf_MLFF)
             IF (do_otf_MLFF) THEN
-               CALL prokyon_env_init(prokyon_env, qs_env, otf_mlff_section, para_env=my_para_env)
+               CALL prokyon_env_init(prokyon_env, qs_env, otf_mlff_section, para_env=my_para_env, &
+                                     run_type_id=globenv%run_type_id)
                CALL force_env_create(my_force_env, root_section, qs_env=qs_env, para_env=my_para_env, &
                                      prokyon_env=prokyon_env, globenv=globenv, &
                                      force_env_section=force_env_section)
