@@ -26,7 +26,8 @@ MODULE prokyon_control_methods
                                               high_print_level
    USE string_utilities,                ONLY: strlcpy_c2f
 
-   USE kinds,                           ONLY: dp, int_4, default_path_length
+   USE kinds,                           ONLY: dp, int_4, default_path_length, default_string_length
+   USE input_constants,                 ONLY: do_band, pint_run, vib_anal
    USE input_section_types,             ONLY: section_vals_type,&
                                               section_vals_get,&
                                               section_vals_val_get,&
@@ -67,7 +68,7 @@ MODULE prokyon_control_methods
 
    
    PUBLIC :: prokyon_calc_energy_force, prokyon_add_structure, prokyon_env_init, prokyon_env_release,&
-             prokyon_send_structure
+             prokyon_send_structure, prokyon_reset_ml_steps
 
 ! --------------------------------------------------------------------------------------------------
 
@@ -701,19 +702,19 @@ CONTAINS
 !> \param qs_env the Quickstep environment
 !> \param mlff_section the input section OTF_MLFF
 !> \param para_env the parallel environment, only its source rank calls Prokyon
+!> \param run_type_id the run type, some are not supported
 !> \author Hossam Elgabarty
 ! **************************************************************************************************
-   SUBROUTINE prokyon_env_init(prokyon_env, qs_env, mlff_section, para_env)
+   SUBROUTINE prokyon_env_init(prokyon_env, qs_env, mlff_section, para_env, run_type_id)
       TYPE(prokyon_env_type), POINTER                        :: prokyon_env
       TYPE(qs_environment_type), INTENT(IN), POINTER         :: qs_env
       TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
       TYPE(mp_para_env_type), POINTER                        :: para_env
+      INTEGER, INTENT(IN)                                    :: run_type_id
 
 #if defined(__PROKYON)
-      TYPE(section_vals_type), POINTER                       :: cur_section, descriptor_section
       INTEGER                                                :: natoms, iatom, i, ret, nperiodic,&
-                                                                n_descriptors, idesc, output_unit,&
-                                                                labels_ok, &
+                                                                output_unit, labels_ok, &
                                                                 nkind, & !TODO: remove
                                                                 ikind, pk_instance, pk_success, &
                                                                 natom_kind
@@ -726,22 +727,16 @@ CONTAINS
       CHARACTER(LEN=2)                                       :: element_symbol
       TYPE(particle_list_type), POINTER                      :: particles
       TYPE(virial_type), POINTER                             :: virial      
-      LOGICAL                                                :: explicit_cur, &
-                                                                explicit_desc, &
-                                                                atomic_e_converged, &
+      LOGICAL                                                :: atomic_e_converged, &
                                                                 keyword_explicit, ghost, floating
       LOGICAL(C_BOOL)                                        :: is_periodic, &
                                                                 do_energy = .FALSE. ,&
-                                                                do_cur = .FALSE. ,&
                                                                 do_fitting = .TRUE. , &
                                                                 init_ok = .TRUE.
       INTEGER(C_INT)                                         :: do_restart_c = 0_C_INT
       INTEGER(C_INT)                                         :: n_frames
       INTEGER, DIMENSION(3)                                  :: periodic
-      INTEGER, ALLOCATABLE, DIMENSION(:)                     :: n_rad, l_max, kernel_pow
-      CHARACTER(LEN=80), DIMENSION(:), ALLOCATABLE           :: descriptor_list
       REAL(kind=dp), ALLOCATABLE, DIMENSION(:)               :: e_atom_ref
-      REAL(kind=dp), ALLOCATABLE, DIMENSION(:)               :: r_cutoff, kernel_sigma
       TYPE(cp_logger_type), POINTER                          :: logger
       CHARACTER(LEN=default_path_length)                     :: pk_log_file, &
                                                                 pk_input_file, &
@@ -755,14 +750,21 @@ CONTAINS
 
 !   ------------------------------------------------------------------------
 
-      NULLIFY (prokyon_env, particles, cur_section, descriptor_section, subsys, cell,&
-               particles)
+      NULLIFY (prokyon_env, particles, subsys, cell)
       
       !TODO
       !initialize stress tensor if needed
 
       logger => cp_get_default_logger()
       output_unit = cp_logger_get_default_io_unit(logger)
+
+      ! These run types create a second force environment, but Prokyon can only be initialized once.
+      ! Stop here, because later the message would only be in the output file of the replica.
+      SELECT CASE (run_type_id)
+      CASE (do_band, pint_run, vib_anal)
+         CALL cp_abort(__LOCATION__, "OTF_MLFF does not support RUN_TYPE BAND, PINT and"// &
+                       " VIBRATIONAL_ANALYSIS, because they need more than one force environment.")
+      END SELECT
 
       CALL prokyon_print_banner()
 
@@ -1093,91 +1095,16 @@ CONTAINS
          ! Kernel Setup
          !-----------------------------------------------------------------------
 
-         descriptor_section => section_vals_get_subs_vals(mlff_section, "DESCRIPTOR")
-         
-         CALL section_vals_get(descriptor_section,explicit=explicit_desc)
+         CALL prokyon_send_kernels(pk_instance, mlff_section)
 
-         IF ( .NOT. explicit_desc) THEN
-            pk_success = prokyon_model_initialize( pk_instance );
-            CALL prokyon_check(pk_success, __LOCATION__, &
-                               "Failed to initialize the Prokyon model.", pk_instance)
+         pk_success = prokyon_model_initialize( pk_instance );
+         CALL prokyon_check(pk_success, __LOCATION__, &
+                            "Failed to initialize the Prokyon model.", pk_instance)
 
-            pk_success = prokyon_model_querystatus_int( prokyon_env%pk_instance, &
-                 C_CHAR_"Kernel_Count"//C_NULL_CHAR, 1_C_INT, n_descriptors)
-            CALL prokyon_check(pk_success, __LOCATION__, &
-                               "Failed to query the kernel count from Prokyon.", pk_instance)
-
-         ELSE
-
-            CALL cp_abort(__LOCATION__, &
-                 "Descriptor specification in the CP2K input file is still under"//&
-                 " development. Please use the Prokyon input file.")
-
-            
-            CALL section_vals_get(descriptor_section, n_repetition=n_descriptors)
-         
-            ALLOCATE (descriptor_list(n_descriptors))
-            ALLOCATE (n_rad(n_descriptors))
-            ALLOCATE (l_max(n_descriptors))
-            ALLOCATE (r_cutoff(n_descriptors))
-            ALLOCATE (kernel_pow(n_descriptors))
-            ALLOCATE (kernel_sigma(n_descriptors))
-         
-            DO idesc = 1, n_descriptors
-               CALL section_vals_val_get(descriptor_section, "TYPE", i_rep_section=idesc, &
-                    c_val=descriptor_list(idesc))
-               !CALL prokyon_set_param_string(pk_instance, mlff_section, "REF_EXPONENT")
-               
-               CALL section_vals_val_get(descriptor_section, "NBAS_RAD", i_rep_section=idesc, &
-                     i_val=n_rad(idesc))
-               CALL section_vals_val_get(descriptor_section, "LMAX", i_rep_section=idesc, &
-                     i_val=l_max(idesc))
-               CALL section_vals_val_get(descriptor_section, "CUTOFF", i_rep_section=idesc, &
-                     r_val=r_cutoff(idesc))
-               CALL section_vals_val_get(descriptor_section, "KERNEL_POW", i_rep_section=idesc, &
-                     i_val=kernel_pow(idesc))
-               CALL section_vals_val_get(descriptor_section, "KERNEL_SIGMA", i_rep_section=idesc, &
-                    r_val=kernel_sigma(idesc))               
-            END DO
-            
-            r_cutoff(:) = r_cutoff(:) * prokyon_env%rscale
-
-            kernel_sigma(:) = kernel_sigma(:) * cp_unit_from_cp2k(1.0_dp, "kjmol")
-         
-            ALLOCATE(prokyon_env%descriptor_list(n_descriptors))
-            prokyon_env%descriptor_list(:) = descriptor_list
-         
-            ALLOCATE(prokyon_env%n_rad(n_descriptors))
-            prokyon_env%n_rad(:) = n_rad
-         
-            ALLOCATE(prokyon_env%l_max(n_descriptors))
-            prokyon_env%l_max(:) = l_max
-         
-            ALLOCATE(prokyon_env%r_cutoff(n_descriptors))
-            prokyon_env%r_cutoff(:) = r_cutoff
-         
-            ALLOCATE(prokyon_env%kernel_pow(n_descriptors))
-            prokyon_env%kernel_pow(:) = kernel_pow
-         
-            ALLOCATE(prokyon_env%kernel_sigma(n_descriptors))
-            prokyon_env%kernel_sigma(:) = kernel_sigma
-
-            
-
-            
-            pk_success = prokyon_model_initialize( pk_instance );
-            CALL prokyon_check(pk_success, __LOCATION__, &
-                               "Failed to initialize the Prokyon model.", pk_instance)
-
-            IF (ALLOCATED(descriptor_list)) DEALLOCATE(descriptor_list)
-            IF (ALLOCATED(n_rad)) DEALLOCATE(n_rad)
-            IF (ALLOCATED(l_max)) DEALLOCATE(l_max)
-            IF (ALLOCATED(r_cutoff)) DEALLOCATE(r_cutoff)
-            IF (ALLOCATED(kernel_pow)) DEALLOCATE(kernel_pow)
-            IF (ALLOCATED(kernel_sigma)) DEALLOCATE(kernel_sigma)
-         END IF
-
-         prokyon_env%n_descriptors = n_descriptors
+         pk_success = prokyon_model_querystatus_int( pk_instance, &
+              C_CHAR_"Kernel_Count"//C_NULL_CHAR, 1_C_INT, prokyon_env%n_kernels)
+         CALL prokyon_check(pk_success, __LOCATION__, &
+                            "Failed to query the kernel count from Prokyon.", pk_instance)
 
          CALL prokyon_query_species(prokyon_env)
 
@@ -1212,6 +1139,7 @@ CONTAINS
       MARK_USED(qs_env)
       MARK_USED(mlff_section)
       MARK_USED(para_env)
+      MARK_USED(run_type_id)
 #endif
 
    END SUBROUTINE prokyon_env_init
@@ -1412,8 +1340,9 @@ CONTAINS
          END IF
          CALL unpack_subsys_particles(subsys=subsys, f=prokyon_env%forces, &
               fscale=1.0_dp/prokyon_env%fscale)
+         prokyon_env%n_ml_steps = prokyon_env%n_ml_steps + 1
       END IF
-      
+
       prokyon_env%use_prokyon_forces = use_prokyon_forces
 #else
       CPABORT("CP2K was compiled without the Prokyon library.")
@@ -1425,6 +1354,25 @@ CONTAINS
 #endif
 
    END SUBROUTINE prokyon_calc_energy_force
+
+! **************************************************************************************************
+!> \brief Start counting the ML steps again, to be called before every QS calculation
+!> \param prokyon_env the Prokyon environment, not associated without Prokyon
+!> \param purge_history whether the wavefunction history is outdated, because PURGE_WFN_HISTORY or more
+!>        steps were predicted by Prokyon since the last QS calculation
+! **************************************************************************************************
+   SUBROUTINE prokyon_reset_ml_steps(prokyon_env, purge_history)
+      TYPE(prokyon_env_type), POINTER                     :: prokyon_env
+      LOGICAL, INTENT(OUT)                                :: purge_history
+
+      purge_history = .FALSE.
+      IF (.NOT. ASSOCIATED(prokyon_env)) RETURN
+
+      purge_history = prokyon_env%n_ml_steps > 0 .AND. &
+                      prokyon_env%n_ml_steps >= prokyon_env%wf_memory
+      prokyon_env%n_ml_steps = 0
+
+   END SUBROUTINE prokyon_reset_ml_steps
 
 ! **************************************************************************************************
 !> \brief Send the reference forces, energy and stress tensor of the loaded structure to Prokyon and
@@ -1862,7 +1810,7 @@ CONTAINS
             'PROKYON| Total memory ',TRIM(mem_unit),kernel_status%memory
 
          IF ( train ) THEN
-            DO i = 1, prokyon_env%n_descriptors
+            DO i = 1, prokyon_env%n_kernels
 
                pk_success = prokyon_model_querystatus_intarray( prokyon_env%pk_instance, &
                     C_CHAR_"Env_Count"//C_NULL_CHAR, i-1, prokyon_env%n_species, &
@@ -1982,12 +1930,6 @@ CONTAINS
         IF (ASSOCIATED(prokyon_env%uncertainty)) THEN
            DEALLOCATE (prokyon_env%uncertainty)
         END IF
-        IF (ALLOCATED(prokyon_env%descriptor_list)) DEALLOCATE (prokyon_env%descriptor_list)
-        IF (ALLOCATED(prokyon_env%n_rad)) DEALLOCATE (prokyon_env%n_rad)
-        IF (ALLOCATED(prokyon_env%l_max)) DEALLOCATE (prokyon_env%l_max)
-        IF (ALLOCATED(prokyon_env%r_cutoff))DEALLOCATE (prokyon_env%r_cutoff)
-        IF (ALLOCATED(prokyon_env%kernel_pow)) DEALLOCATE (prokyon_env%kernel_pow)
-        IF (ALLOCATED(prokyon_env%kernel_sigma)) DEALLOCATE (prokyon_env%kernel_sigma)
         IF (ALLOCATED(prokyon_env%species_labels)) DEALLOCATE (prokyon_env%species_labels)
      END IF
 #else
@@ -2423,30 +2365,37 @@ CONTAINS
 ! **************************************************************************************************
 !> \brief Pass an integer parameter to Prokyon, if it is set in the input
 !> \param pk_instance the Prokyon instance
-!> \param mlff_section the input section OTF_MLFF
+!> \param mlff_section the input section that contains the keyword
 !> \param name name of the keyword and of the Prokyon parameter
 !> \param pk_env optional, component of prokyon_env to store the value locally
+!> \param i_rep_section optional, which repetition of the section to use
+!> \param pk_name optional, name of the Prokyon parameter if it differs from the keyword
 !> \author Hossam Elgabarty
 ! **************************************************************************************************
-   SUBROUTINE prokyon_set_param_int(pk_instance, mlff_section, name, pk_env)
+   SUBROUTINE prokyon_set_param_int(pk_instance, mlff_section, name, pk_env, i_rep_section, pk_name)
       TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
       CHARACTER(LEN=*), INTENT(IN)                           :: name
       INTEGER, INTENT(IN)                                    :: pk_instance
       INTEGER(C_INT)                                         :: value, pk_success
       LOGICAL                                                :: explicit
       INTEGER, INTENT(OUT), OPTIONAL                         :: pk_env
+      INTEGER, INTENT(IN), OPTIONAL                          :: i_rep_section
+      CHARACTER(LEN=*), INTENT(IN), OPTIONAL                 :: pk_name
+      CHARACTER(LEN=default_string_length)                   :: my_pk_name
       CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_set_param_int'
 !   ------------------------------------------------------------------------
 
       value = 0_int_4
+      my_pk_name = name
+      IF (PRESENT(pk_name)) my_pk_name = pk_name
 
-      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
-      
+      CALL section_vals_val_get(mlff_section, TRIM(name), i_rep_section=i_rep_section, explicit=explicit)
+
       IF(explicit) THEN
-      
-            CALL section_vals_val_get(mlff_section, TRIM(name), i_val=value)
-            
-            pk_success = prokyon_model_setparameter_int( pk_instance, TRIM(name)//C_NULL_CHAR, value)
+
+            CALL section_vals_val_get(mlff_section, TRIM(name), i_rep_section=i_rep_section, i_val=value)
+
+            pk_success = prokyon_model_setparameter_int( pk_instance, TRIM(my_pk_name)//C_NULL_CHAR, value)
             CALL prokyon_check(pk_success, __LOCATION__, &
                                "Failed to set parameter "//TRIM(name)//".", pk_instance)
 
@@ -2459,7 +2408,7 @@ CONTAINS
 ! **************************************************************************************************
 !> \brief Pass a list of integers to Prokyon, if it is set in the input
 !> \param pk_instance the Prokyon instance
-!> \param mlff_section the input section OTF_MLFF
+!> \param mlff_section the input section that contains the keyword
 !> \param name name of the keyword and of the Prokyon parameter
 ! **************************************************************************************************
    SUBROUTINE prokyon_set_param_intarray(pk_instance, mlff_section, name)
@@ -2527,13 +2476,15 @@ CONTAINS
 ! **************************************************************************************************
 !> \brief Pass a floating point parameter to Prokyon, if it is set in the input
 !> \param pk_instance the Prokyon instance
-!> \param mlff_section the input section OTF_MLFF
+!> \param mlff_section the input section that contains the keyword
 !> \param name name of the keyword and of the Prokyon parameter
 !> \param pk_env optional, component of prokyon_env to store the value locally, in CP2K units
 !> \param scale optional, factor to convert the value from CP2K units to the units of Prokyon
+!> \param i_rep_section optional, which repetition of the section to use
+!> \param pk_name optional, name of the Prokyon parameter if it differs from the keyword
 !> \author Hossam Elgabarty
 ! **************************************************************************************************
-   SUBROUTINE prokyon_set_param_real(pk_instance, mlff_section, name, pk_env, scale)
+   SUBROUTINE prokyon_set_param_real(pk_instance, mlff_section, name, pk_env, scale, i_rep_section, pk_name)
       TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
       CHARACTER(LEN=*), INTENT(IN)                           :: name
       INTEGER, INTENT(IN)                                    :: pk_instance
@@ -2543,22 +2494,27 @@ CONTAINS
       REAL(KIND=DP), OPTIONAL                                :: scale
       LOGICAL                                                :: explicit
       REAL(KIND=DP), INTENT(OUT), OPTIONAL                   :: pk_env
+      INTEGER, INTENT(IN), OPTIONAL                          :: i_rep_section
+      CHARACTER(LEN=*), INTENT(IN), OPTIONAL                 :: pk_name
+      CHARACTER(LEN=default_string_length)                   :: my_pk_name
       CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_set_param_real'
 !   ------------------------------------------------------------------------
 
       value = 0.0_dp
       value_c = 0.0_C_DOUBLE
+      my_pk_name = name
+      IF (PRESENT(pk_name)) my_pk_name = pk_name
 
-      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
-      
+      CALL section_vals_val_get(mlff_section, TRIM(name), i_rep_section=i_rep_section, explicit=explicit)
+
       IF(explicit) THEN
-      
-            CALL section_vals_val_get(mlff_section, TRIM(name), r_val=value)
+
+            CALL section_vals_val_get(mlff_section, TRIM(name), i_rep_section=i_rep_section, r_val=value)
 
             value_c = REAL(value, C_DOUBLE)
             IF (PRESENT(scale)) value_c = value_c * scale
 
-            pk_success = prokyon_model_setparameter_real( pk_instance, TRIM(name)//C_NULL_CHAR, value_c )
+            pk_success = prokyon_model_setparameter_real( pk_instance, TRIM(my_pk_name)//C_NULL_CHAR, value_c )
             CALL prokyon_check(pk_success, __LOCATION__, &
                                "Failed to set parameter "//TRIM(name)//".", pk_instance)
 
@@ -2569,37 +2525,119 @@ CONTAINS
    END SUBROUTINE prokyon_set_param_real
 
 ! **************************************************************************************************
-!> \brief Pass a string parameter to Prokyon, if it is set in the input
+!> \brief Pass a list of floating point numbers to Prokyon, if it is set in the input
 !> \param pk_instance the Prokyon instance
-!> \param mlff_section the input section OTF_MLFF
+!> \param mlff_section the input section that contains the keyword
 !> \param name name of the keyword and of the Prokyon parameter
-!> \author Hossam Elgabarty
+!> \param scale factor to convert the values from CP2K units to the units of Prokyon
 ! **************************************************************************************************
-   SUBROUTINE prokyon_set_param_string(pk_instance, mlff_section, name)
+   SUBROUTINE prokyon_set_param_realarray(pk_instance, mlff_section, name, scale)
+      INTEGER, INTENT(IN)                                    :: pk_instance
       TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
       CHARACTER(LEN=*), INTENT(IN)                           :: name
-      INTEGER, INTENT(IN)                                    :: pk_instance
+      REAL(KIND=dp), INTENT(IN)                              :: scale
+
       INTEGER(C_INT)                                         :: pk_success
-      !REAL(C_DOUBLE)                                         :: value_c
-      CHARACTER(LEN=:), ALLOCATABLE                          :: value
+      REAL(KIND=dp), DIMENSION(:), POINTER                   :: values
       LOGICAL                                                :: explicit
-      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_set_param_string'
-!   ------------------------------------------------------------------------
 
       CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
-      
-      IF(explicit) THEN
-      
-            CALL section_vals_val_get(mlff_section, TRIM(name), c_val=value)
 
-            pk_success = prokyon_model_setparameter_string( pk_instance, TRIM(name)//C_NULL_CHAR, &
-                 TRIM(value)//C_NULL_CHAR )
-            CALL prokyon_check(pk_success, __LOCATION__, &
-                               "Failed to set parameter "//TRIM(name)//".", pk_instance)
-            
+      IF (explicit) THEN
+         CALL section_vals_val_get(mlff_section, TRIM(name), r_vals=values)
+         pk_success = prokyon_model_setparameter_realarray(pk_instance, TRIM(name)//C_NULL_CHAR, &
+                                                           SIZE(values), REAL(values*scale, C_DOUBLE))
+         CALL prokyon_check(pk_success, __LOCATION__, &
+                            "Failed to set parameter "//TRIM(name)//".", pk_instance)
       END IF
 
-   END SUBROUTINE prokyon_set_param_string
+   END SUBROUTINE prokyon_set_param_realarray
+
+! **************************************************************************************************
+!> \brief Pass a flag, which is one of several names, to Prokyon, if it is set in the input
+!> \param pk_instance the Prokyon instance
+!> \param mlff_section the input section that contains the keyword
+!> \param name name of the keyword and of the Prokyon parameter
+! **************************************************************************************************
+   SUBROUTINE prokyon_set_param_flag(pk_instance, mlff_section, name)
+      INTEGER, INTENT(IN)                                    :: pk_instance
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+      CHARACTER(LEN=*), INTENT(IN)                           :: name
+
+      CHARACTER(LEN=default_string_length)                   :: value
+      INTEGER(C_INT)                                         :: pk_success
+      LOGICAL                                                :: explicit
+
+      CALL section_vals_val_get(mlff_section, TRIM(name), explicit=explicit)
+
+      IF (explicit) THEN
+         CALL section_vals_val_get(mlff_section, TRIM(name), c_val=value)
+         pk_success = prokyon_model_setparameter_flag(pk_instance, TRIM(name)//C_NULL_CHAR, &
+                                                      TRIM(value)//C_NULL_CHAR)
+         CALL prokyon_check(pk_success, __LOCATION__, &
+                            "Failed to set parameter "//TRIM(name)//".", pk_instance)
+      END IF
+
+   END SUBROUTINE prokyon_set_param_flag
+
+! **************************************************************************************************
+!> \brief Send the kernels and their descriptors to Prokyon, if they are set in the input
+!> \param pk_instance the Prokyon instance
+!> \param mlff_section the input section OTF_MLFF
+! **************************************************************************************************
+   SUBROUTINE prokyon_send_kernels(pk_instance, mlff_section)
+      INTEGER, INTENT(IN)                                    :: pk_instance
+      TYPE(section_vals_type), INTENT(IN), POINTER           :: mlff_section
+
+      CHARACTER(LEN=default_string_length)                   :: descriptor_type
+      INTEGER                                                :: ikernel, n_kernels
+      INTEGER(C_INT)                                         :: pk_success
+      LOGICAL                                                :: explicit
+      TYPE(section_vals_type), POINTER                       :: descriptor_section, kernel_section
+
+      kernel_section => section_vals_get_subs_vals(mlff_section, "KERNEL")
+      CALL section_vals_get(kernel_section, explicit=explicit, n_repetition=n_kernels)
+      IF (.NOT. explicit) RETURN
+
+      DO ikernel = 1, n_kernels
+
+         ! Prokyon assigns all parameters to the last kernel, so the kernel and the descriptor come first
+         pk_success = prokyon_model_setparameter_flag(pk_instance, C_CHAR_"Kernel"//C_NULL_CHAR, &
+                                                      C_CHAR_"NDP"//C_NULL_CHAR)
+         CALL prokyon_check(pk_success, __LOCATION__, "Failed to add a kernel in Prokyon.", pk_instance)
+
+         descriptor_section => section_vals_get_subs_vals(kernel_section, "DESCRIPTOR", i_rep_section=ikernel)
+         CALL section_vals_get(descriptor_section, explicit=explicit)
+         IF (explicit) THEN
+            CALL section_vals_val_get(descriptor_section, "TYPE", c_val=descriptor_type)
+            pk_success = prokyon_model_setparameter_flag(pk_instance, C_CHAR_"Descriptor"//C_NULL_CHAR, &
+                                                         TRIM(descriptor_type)//C_NULL_CHAR)
+            CALL prokyon_check(pk_success, __LOCATION__, &
+                               "Failed to add a descriptor in Prokyon.", pk_instance)
+
+            CALL prokyon_set_param_int(pk_instance, descriptor_section, "LMAX")
+            CALL prokyon_set_param_flag(pk_instance, descriptor_section, "CUTOFF_MODE")
+            CALL prokyon_set_param_realarray(pk_instance, descriptor_section, "CUTOFF", &
+                                             cp_unit_from_cp2k(1.0_dp, "angstrom"))
+            CALL prokyon_set_param_flag(pk_instance, descriptor_section, "NBAS_RAD_MODE")
+            CALL prokyon_set_param_intarray(pk_instance, descriptor_section, "NBAS_RAD")
+         END IF
+
+         CALL prokyon_set_param_int(pk_instance, kernel_section, "POWER", &
+                                    i_rep_section=ikernel, pk_name="kernel_pow")
+         CALL prokyon_set_param_real(pk_instance, kernel_section, "SIGMA", &
+                                     scale=cp_unit_from_cp2k(1.0_dp, "kjmol"), &
+                                     i_rep_section=ikernel, pk_name="kernel_sigma")
+         CALL prokyon_set_param_real(pk_instance, kernel_section, "ENV_THRESH", &
+                                     scale=cp_unit_from_cp2k(1.0_dp, "kjmol*angstrom^-1"), &
+                                     i_rep_section=ikernel)
+         CALL prokyon_set_param_int(pk_instance, kernel_section, "ENV_BUFFER", i_rep_section=ikernel)
+         CALL prokyon_set_param_int(pk_instance, kernel_section, "NENVS_AVG", i_rep_section=ikernel)
+         CALL prokyon_set_param_int(pk_instance, kernel_section, "NENVS_MIN", i_rep_section=ikernel)
+
+      END DO
+
+   END SUBROUTINE prokyon_send_kernels
 #endif
 
 END MODULE prokyon_control_methods

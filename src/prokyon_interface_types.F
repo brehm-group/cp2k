@@ -34,7 +34,6 @@ MODULE prokyon_interface_types
                                                             do_training = .TRUE., &
                                                             do_energy = .TRUE., &
                                                             do_stress = .FALSE., &
-                                                            do_cur = .FALSE., &
                                                             use_prokyon_forces = .FALSE., &
                                                             is_trained = .FALSE., & ! model has training data
                                                             use_qs_kind = .FALSE., &
@@ -44,26 +43,20 @@ MODULE prokyon_interface_types
                                                             dft_thresh = 0.0_dp, &
                                                             e_noise = 0.0_dp, & !kj/mol per atom
                                                             f_noise = 0.0_dp, &
-                                                            s_noise = 0.0_dp, & !GPa
-                                                            cur_l_score = 0.0_dp
+                                                            s_noise = 0.0_dp !GPa
       REAL(KIND=DP)                                      :: rscale=1.0_dp, fscale=1.0_dp, &
                                                             sscale=1.0_dp
                                                             !opthyp_thresh=0.0_dp, &
                                                             !opthyp_rtrust=0.0_dp
       INTEGER(C_INT)                                     :: ref_initial = 0, &
                                                             n_atoms, n_species, &
-                                                            cur_buffer = 0_int_4, &
-                                                            cur_n_low = 0_int_4, &
-                                                            n_descriptors, &
+                                                            n_kernels = 0, &
                                                             md_step = -1_int_4, &
                                                             !opthyp_maxsteps=0_int_4, &
                                                             max_threads = 1_int_4, &
-                                                            n_ml_steps = 0, & ! since last reference step
+                                                            n_ml_steps = 0, & ! since last QS calculation
                                                             pk_instance
       INTEGER                                            :: wf_memory = 10_int_4
-      INTEGER, ALLOCATABLE, DIMENSION(:)                 :: n_rad, l_max, kernel_pow
-      CHARACTER(LEN=80), DIMENSION(:), ALLOCATABLE       :: descriptor_list 
-      REAL(C_DOUBLE), ALLOCATABLE, DIMENSION(:)          :: r_cutoff, kernel_sigma
       REAL(C_DOUBLE), DIMENSION(:), POINTER              :: forces, coords, uncertainty
       REAL(C_DOUBLE), DIMENSION(3, 3)                    :: stress_tensor, cell
       CHARACTER(LEN=default_path_length)                 :: restart_file !, input_file

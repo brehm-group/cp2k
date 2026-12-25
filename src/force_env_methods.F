@@ -150,7 +150,8 @@ MODULE force_env_methods
    USE prokyon_interface_types,         ONLY: prokyon_env_type
    USE prokyon_control_methods,         ONLY: prokyon_calc_energy_force, &
                                               prokyon_send_structure, &
-                                              prokyon_add_structure   
+                                              prokyon_add_structure, &
+                                              prokyon_reset_ml_steps
    USE pw_env_types,                    ONLY: pw_env_get,&
                                               pw_env_type
    USE pw_methods,                      ONLY: pw_axpy,&
@@ -237,7 +238,7 @@ CONTAINS
       LOGICAL :: calculate_forces, calculate_stress_tensor, do_apt_fd, energy_consistency, &
          eval_ef, include_fixed_atoms, include_fixed_core, include_fixed_fe, include_fixed_forces, &
          include_fixed_motion, include_fixed_shell, linres_run, my_skip, print_components, &
-         use_prokyon_forces
+         purge_history, use_prokyon_forces
       REAL(KIND=dp)                                      :: checksum, e_entropy, e_gap, e_pot, &
                                                             fconv, sum_energy, prokyon_energy
       REAL(KIND=dp), ALLOCATABLE, DIMENSION(:)           :: f_fixed, f_tmp
@@ -301,20 +302,27 @@ CONTAINS
                   IF (use_prokyon_forces) THEN
                      CALL get_qs_env(force_env%qs_env, energy=energy)
                      energy%total = prokyon_energy
-                     force_env%prokyon_env%n_ml_steps = force_env%prokyon_env%n_ml_steps + 1
                   ELSE
-                     !TODO make sure that nothing nonsensical happens, like calling post-scf methods
                      CALL force_env_refresh_kpoint_symmetry(force_env, fd_energy=.NOT. calculate_forces)
-                     CALL prokyon_purge_wf_history(force_env)
+                     CALL prokyon_reset_ml_steps(force_env%prokyon_env, purge_history)
+                     IF (purge_history) CALL wfi_purge_history(force_env%qs_env)
                      CALL qs_calc_energy_force(force_env%qs_env, calculate_forces, energy_consistency, linres_run)
-                     CALL force_env_get(force_env, potential_energy=e_pot)
-                     CALL prokyon_add_structure(force_env%prokyon_env, subsys=subsys, cp_energy=e_pot)
+                     ! Possible with IGNORE_CONVERGENCE_FAILURE or if the run is stopped during the SCF
+                     IF (force_env%qs_env%scf_convergence_available .AND. &
+                         .NOT. force_env%qs_env%scf_converged) THEN
+                        CALL cp_warn(__LOCATION__, "The SCF did not converge. Prokyon is not trained on"// &
+                                     " this structure.")
+                     ELSE
+                        CALL force_env_get(force_env, potential_energy=e_pot)
+                        CALL prokyon_add_structure(force_env%prokyon_env, subsys=subsys, cp_energy=e_pot)
+                     END IF
                   END IF
                ELSE
                   CALL force_env_refresh_kpoint_symmetry(force_env, fd_energy=.NOT. calculate_forces)
-                  CALL prokyon_purge_wf_history(force_env)
+                  CALL prokyon_reset_ml_steps(force_env%prokyon_env, purge_history)
+                  IF (purge_history) CALL wfi_purge_history(force_env%qs_env)
                   CALL qs_calc_energy_force(force_env%qs_env, calculate_forces, energy_consistency, linres_run)
-               END IF            
+               END IF
          CASE (use_pwdft_force)
             IF (virial%pv_availability .AND. calculate_stress_tensor) THEN
                CALL pwdft_calc_energy_force(force_env%pwdft_env, calculate_forces,.NOT. virial%pv_numer)
@@ -444,11 +452,7 @@ CONTAINS
          CALL rescale_forces(force_env)
       END IF
 
-      IF (use_prokyon_forces) THEN
-         e_pot = prokyon_energy
-      ELSE
-         CALL force_env_get(force_env, potential_energy=e_pot)
-      END IF
+      CALL force_env_get(force_env, potential_energy=e_pot)
 
       ! Print energy always in the same format for all methods
       output_unit = cp_print_key_unit_nr(logger, force_env%force_env_section, "PRINT%PROGRAM_RUN_INFO", &
@@ -536,7 +540,8 @@ CONTAINS
                                          l_val=print_components)
                CALL section_vals_val_get(force_env%force_env_section, "PRINT%STRESS_TENSOR%STRESS_UNIT", &
                                          c_val=unit_string)
-               IF (print_components) THEN
+               ! The contributions to the stress tensor (overlap, Hartree, ...) are only known if QS was called
+               IF (print_components .AND. .NOT. use_prokyon_forces) THEN
                   IF ((.NOT. virial%pv_numer) .AND. (force_env%in_use == use_qs_force)) THEN
                      CALL write_stress_tensor_components(virial, output_unit, cell, unit_string)
                   END IF
@@ -559,10 +564,10 @@ CONTAINS
                                            "PRINT%STRESS_TENSOR")
       END IF
 
-      ! Atomic energy
+      ! Atomic energy, not available if Prokyon predicted the energy
       output_unit = cp_print_key_unit_nr(logger, force_env%force_env_section, "PRINT%PROGRAM_RUN_INFO", &
                                          extension=".Log")
-      IF (atprop_env%energy) THEN
+      IF (atprop_env%energy .AND. .NOT. use_prokyon_forces) THEN
          CALL force_env%para_env%sum(atprop_env%atener)
          CALL force_env_get(force_env, potential_energy=e_pot)
          IF (output_unit > 0) THEN
@@ -614,27 +619,6 @@ CONTAINS
       CALL cp_print_key_finished_output(print_scine, logger, force_env%force_env_section, "PRINT%SCINE")
 
    END SUBROUTINE force_env_calc_energy_force
-
-! **************************************************************************************************
-!> \brief Discard the wavefunction history before a reference calculation, if it is outdated because
-!>        PURGE_WFN_HISTORY or more steps were predicted by Prokyon since the last one.
-!> \param force_env ...
-! **************************************************************************************************
-   SUBROUTINE prokyon_purge_wf_history(force_env)
-
-      TYPE(force_env_type), POINTER                      :: force_env
-
-      INTEGER                                            :: n_ml_steps
-
-      IF (.NOT. ASSOCIATED(force_env%prokyon_env)) RETURN
-
-      n_ml_steps = force_env%prokyon_env%n_ml_steps
-      IF (n_ml_steps > 0 .AND. n_ml_steps >= force_env%prokyon_env%wf_memory) THEN
-         CALL wfi_purge_history(force_env%qs_env)
-      END IF
-      force_env%prokyon_env%n_ml_steps = 0
-
-   END SUBROUTINE prokyon_purge_wf_history
 
 ! **************************************************************************************************
 !> \brief Rebuild k-point data for geometries whose atomic symmetry can change.
