@@ -856,6 +856,12 @@ CONTAINS
             END IF ! QMMM Force-Mixing has its own (hidden) method_id
          END IF
 
+         otf_mlff_section => section_vals_get_subs_vals(force_env_section, "OTF_MLFF")
+         CALL section_vals_val_get(otf_mlff_section, "_SECTION_PARAMETERS_", l_val=do_otf_MLFF)
+         IF (do_otf_MLFF .AND. method_name_id /= do_qs) THEN
+            CPABORT("OTF_MLFF is only available for METHOD QUICKSTEP.")
+         END IF
+
          SELECT CASE (method_name_id)
          CASE (do_fist)
             CALL fist_create_force_env(my_force_env, root_section, my_para_env, globenv, &
@@ -868,8 +874,6 @@ CONTAINS
             CALL qs_init(qs_env, my_para_env, root_section, globenv=globenv, force_env_section=force_env_section, &
                          subsys_section=subsys_section, use_motion_section=use_motion_section)
 
-            otf_mlff_section  => section_vals_get_subs_vals(force_env_section, "OTF_MLFF")
-            CALL section_vals_val_get(otf_mlff_section, "_SECTION_PARAMETERS_", l_val=do_otf_MLFF)
             IF (do_otf_MLFF) THEN
                CALL prokyon_env_init(prokyon_env, qs_env, otf_mlff_section, para_env=my_para_env, &
                                      run_type_id=globenv%run_type_id)
