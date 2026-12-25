@@ -100,8 +100,7 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="PREDICT_STRESS", &
                           description="Use the ML model to predict the stress tensor. Required if "//&
                                       "STRESS_TENSOR is ANALYTICAL, for example in NPT or "//&
-                                      "CELL_OPT runs. The cell has to be periodic in all three "//&
-                                      "directions.", &
+                                      "CELL_OPT runs.", &
                           default_l_val=.FALSE., &
                           lone_keyword_l_val=.TRUE.)
       CALL section_add_keyword(section, keyword)
@@ -116,7 +115,7 @@ CONTAINS
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="NOISE_F", &
-                          description="Force noise per atom", &
+                          description="Force noise per Cartesian component", &
                           usage="NOISE_F {REAL}", &                          
                           default_r_val=cp_unit_to_cp2k(value=5.0_dp, unit_str="kjmol*angstrom^-1"), &
                           unit_str="kjmol*angstrom^-1")
@@ -126,7 +125,7 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="NOISE_S", &
                           description="Stress tensor noise", &
                           usage="NOISE_S {REAL}", &
-                          default_r_val=cp_unit_to_cp2k(value=0.01_dp, unit_str="kjmol*angstrom^-3"), &
+                          default_r_val=cp_unit_to_cp2k(value=0.005_dp, unit_str="kjmol*angstrom^-3"), &
                           unit_str="kjmol*angstrom^-3")
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
@@ -275,7 +274,9 @@ CONTAINS
 
       CALL keyword_create(keyword, __LOCATION__, name="OUTPUT_FILE", &
                           description="Name of the Prokyon log file. The default is"//&
-                          " <PROJECT>_prokyonLog.log.", &
+                          " <PROJECT>_prokyonLog.log. It contains all messages of Prokyon. Errors and"//&
+                          " warnings are also printed in the CP2K output, the other messages only if"//&
+                          " PRINT_LEVEL is HIGH or DEBUG.", &
                           usage="OUTPUT_FILE <FILENAME>", &
                           repeats=.FALSE., &
                           default_lc_val="", &
