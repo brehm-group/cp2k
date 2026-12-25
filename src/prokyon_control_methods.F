@@ -904,6 +904,7 @@ CONTAINS
          CALL section_vals_val_get(mlff_section, "MAX_MEMORY", explicit=keyword_explicit)
          IF (keyword_explicit) THEN
             CALL section_vals_val_get(mlff_section, "MAX_MEMORY", r_val=max_memory)
+            IF (max_memory < 0.0_dp) CALL cp_abort(__LOCATION__, "MAX_MEMORY must not be negative.")
             pk_success = prokyon_set_max_memory(pk_instance, REAL(max_memory, C_DOUBLE))
             CALL prokyon_check(pk_success, __LOCATION__, 'Failed to set "max_memory" in Prokyon.')
          END IF

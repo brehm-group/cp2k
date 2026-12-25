@@ -150,8 +150,10 @@ CONTAINS
       CALL keyword_release(keyword)
 
       CALL keyword_create(keyword, __LOCATION__, name="MAX_MEMORY", &
-                          description="Memory in GiB that sizes xFlare's frame cap when FRAME_CAP"//&
-                          " is -1.", &
+                          description="Memory limit in GiB from which Prokyon derives FRAME_CAP. Ignored if"//&
+                          " FRAME_CAP is not -1. Set it if the job may use less memory than the compute"//&
+                          " node has, because Prokyon only knows the installed memory of the node."//&
+                          " 0 = not set.", &
                           usage="MAX_MEMORY 50.0", &
                           type_of_var=real_t, &
                           repeats=.FALSE.)
@@ -161,8 +163,9 @@ CONTAINS
 
       CALL keyword_create(keyword, __LOCATION__, name="FRAME_CAP", &
                           description="Maximum number of reference frames kept, together with their sparse"//&
-                          " atom environments. -1 = automatic: about 200,000 atoms in all kept frames,"//&
-                          " or from MAX_MEMORY; 0 = no cap; otherwise at least 2.", &
+                          " atom environments. -1 = automatic: from MAX_MEMORY; without it, about 200,000"//&
+                          " atoms in all kept frames, but at most 75% of the installed memory;"//&
+                          " 0 = no cap; otherwise at least 2.", &
                           usage="FRAME_CAP 1000", &
                           default_i_val=-1_int_4, &
                           repeats=.FALSE.)
@@ -205,8 +208,8 @@ CONTAINS
       CALL keyword_create(keyword, __LOCATION__, name="REF_EXPONENT", &
                           description="For RMS_LOCAL trigger metric: Exponent of the sum; "//&
                           "0 gives equidistant reference steps at each REF_INTERVAL", &
-                          usage="REF_EXPONENT 6.0", &
-                          default_r_val=6.0_dp, &
+                          usage="REF_EXPONENT 8.0", &
+                          default_r_val=8.0_dp, &
                           repeats=.FALSE.)
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
