@@ -27,7 +27,9 @@ MODULE prokyon_control_methods
    USE string_utilities,                ONLY: strlcpy_c2f
 
    USE kinds,                           ONLY: dp, int_4, default_path_length, default_string_length
-   USE input_constants,                 ONLY: do_band, pint_run, vib_anal
+   USE input_constants,                 ONLY: do_band, do_potential_gaussian, do_potential_id,&
+                                              do_potential_mix_lg, pint_run, rel_x2c, vib_anal,&
+                                              xc_vdw_fun_nonloc
    USE input_section_types,             ONLY: section_vals_type,&
                                               section_vals_get,&
                                               section_vals_val_get,&
@@ -55,6 +57,7 @@ MODULE prokyon_control_methods
    USE cp_subsys_types,                 ONLY: cp_subsys_get,&
                                               cp_subsys_type   
    USE message_passing,                 ONLY: mp_para_env_type, mp_para_env_release
+   USE rel_control_types,               ONLY: rel_control_type
    USE, INTRINSIC :: IEEE_ARITHMETIC,   ONLY: ieee_is_finite
 
 #include "./base/base_uses.f90"
@@ -2064,7 +2067,8 @@ CONTAINS
 !> \param atomic_energies Atomic reference energies [Ha], indexed by kind
 !> \param e_offset        Optional sum of atomic reference energies [Ha]
 !> \param iunit           Optional output unit
-!> \param converged       Whether the atomic SCF of all kinds converged
+!> \param converged       Whether the energies of all kinds are available: the atom code supports
+!>                        them and their atomic SCF converged
 ! **************************************************************************************************
    SUBROUTINE compute_element_atomic_energies(qs_env, atomic_energies, e_offset, iunit, converged)
 
@@ -2073,15 +2077,20 @@ CONTAINS
          INTENT(OUT)                                     :: atomic_energies
       REAL(KIND=dp), OPTIONAL, INTENT(OUT)               :: e_offset
       INTEGER, OPTIONAL, INTENT(IN)                      :: iunit
+      LOGICAL, INTENT(OUT)                               :: converged
 
-      INTEGER                                            :: ikind, nkind, iw, natom_kind, i
+      INTEGER                                            :: ikind, nkind, iw, natom_kind, i, &
+                                                            hf_potential, vdw_type
       REAL(KIND=dp)                                      :: e_sum
 
-      LOGICAL                                            :: converged, unsup_explicit
+      LOGICAL                                            :: do_hf, unsup_explicit
+      LOGICAL, DIMENSION(4)                              :: neglected
 
       TYPE(atomic_kind_type), DIMENSION(:), POINTER      :: atomic_kind_set
       TYPE(qs_kind_type), DIMENSION(:), POINTER          :: qs_kind_set
+      TYPE(rel_control_type), POINTER                    :: rel_control
       TYPE(section_vals_type), POINTER                   :: input, xc_section ,&
+                                                            hf_section, &
                                                             unsup_section, &
                                                             xc_section_atom
       CHARACTER(len=19), DIMENSION(4), PARAMETER         :: unsupported_subsec = [ &
@@ -2095,65 +2104,65 @@ CONTAINS
 !   ------------------------------------------------------------------------
 
       NULLIFY (atomic_kind_set, qs_kind_set, input, xc_section, &
-           xc_section_atom, unsup_section)
-
-      ! unsupported_subs = [character(len=19) :: &
-      !       'ADIABATIC_RESCALING', &
-      !       'VDW_POTENTIAL',       &
-      !       'XC_POTENTIAL',        &
-      !       'WF_CORRELATION'       &
-      !   ]
+           xc_section_atom, hf_section, unsup_section, rel_control)
 
       iw = -1
       IF (PRESENT(iunit)) iw = iunit
 
       e_sum = 0.0_dp
+      converged = .FALSE.
 
       IF (PRESENT(e_offset)) e_offset = 0.0_dp
 
       CALL get_qs_env(qs_env=qs_env, &
                       atomic_kind_set=atomic_kind_set, &
                       qs_kind_set=qs_kind_set, &
+                      rel_control=rel_control, &
                       input=input)
 
       CPASSERT(ASSOCIATED(atomic_kind_set))
       CPASSERT(ASSOCIATED(qs_kind_set))
+      CPASSERT(ASSOCIATED(rel_control))
       CPASSERT(ASSOCIATED(input))
 
       nkind = SIZE(atomic_kind_set)
 
       CPASSERT(SIZE(qs_kind_set) == nkind)
 
-      !SELECT CASE (TRIM(input%section%name))
+      ALLOCATE (atomic_energies(nkind))
 
-      !CASE ("FORCE_EVAL")
+      atomic_energies(:) = 0.0_dp
 
-         xc_section => section_vals_get_subs_vals(input, "DFT%XC")
+      DO ikind = 1, nkind
+         IF (.NOT. has_atomic_energy(qs_kind_set(ikind), rel_control)) THEN
+            CALL cp_warn(__LOCATION__, "The energy of the isolated atom "// &
+                         TRIM(qs_kind_set(ikind)%name)//" cannot be calculated for this method or"// &
+                         " potential. Prokyon chooses the energy offset itself.")
+            RETURN
+         END IF
+      END DO
 
-      !CASE ("DFT")
-
-       !  xc_section => section_vals_get_subs_vals(input, "XC")
-
-      !CASE ("XC")
-
-       !  xc_section => input
-
-      !CASE DEFAULT
-
-       !  xc_section => section_vals_get_subs_vals(input, &
-       !                                           "FORCE_EVAL%DFT%XC", &
-       !                                           can_return_null=.TRUE.)
-
-      !END SELECT
+      xc_section => section_vals_get_subs_vals(input, "DFT%XC")
 
       IF (.NOT. ASSOCIATED(xc_section)) THEN
          CALL cp_abort(__LOCATION__, &
                        "Unable to determine XC section for atomic reference energies.")
       END IF
 
-      ALLOCATE (atomic_energies(nkind))
-
-      atomic_energies(:) = 0.0_dp
+      ! The atom code would replace these potentials by the Coulomb potential
+      hf_section => section_vals_get_subs_vals(xc_section, "HF")
+      CALL section_vals_get(hf_section, explicit=do_hf)
+      IF (do_hf) THEN
+         CALL section_vals_val_get(hf_section, "INTERACTION_POTENTIAL%POTENTIAL_TYPE", &
+                                   i_val=hf_potential)
+         SELECT CASE (hf_potential)
+         CASE (do_potential_gaussian, do_potential_id, do_potential_mix_lg)
+            CALL cp_warn(__LOCATION__, "The energies of the isolated atoms cannot be calculated for"// &
+                         " this INTERACTION_POTENTIAL of the Hartree-Fock exchange. Prokyon chooses"// &
+                         " the energy offset itself.")
+            RETURN
+         END SELECT
+      END IF
 
       IF (iw > 0) THEN
 
@@ -2168,27 +2177,26 @@ CONTAINS
 
       END IF
 
+      ! The atom code stops if one of these sections is present
+      neglected(:) = .FALSE.
       CALL section_vals_duplicate(xc_section, xc_section_atom)
-      DO i = 1, size(unsupported_subsec)
+      DO i = 1, SIZE(unsupported_subsec)
          unsup_section => section_vals_get_subs_vals(xc_section_atom, &
                                                    TRIM(unsupported_subsec(i)))
          unsup_explicit = .FALSE.
          IF (ASSOCIATED(unsup_section)) THEN
             CALL section_vals_get(unsup_section, explicit=unsup_explicit)
             IF (unsup_explicit) THEN
+               neglected(i) = .TRUE.
+               IF (unsupported_subsec(i) == 'VDW_POTENTIAL') THEN
+                  ! The pair potentials are zero for a single atom, nothing is missing
+                  CALL section_vals_val_get(unsup_section, "POTENTIAL_TYPE", i_val=vdw_type)
+                  neglected(i) = (vdw_type == xc_vdw_fun_nonloc)
+               END IF
                CALL section_vals_remove_values(unsup_section)
             END IF
          END IF
       END DO
-         
-
-       !vdw_section => section_vals_get_subs_vals(xc_section, "VDW_POTENTIAL")
-!~          CALL section_vals_get(vdw_section, explicit=vdw_explicit)
-!~          IF (vdw_explicit) THEN
-!~             CALL section_vals_val_set(vdw_section, "_SECTION_PARAMETERS_", &
-!~                                        l_val = .FALSE.)
-!~          END IF
-!~       END IF
 
       DO ikind = 1, nkind
 
@@ -2202,6 +2210,7 @@ CONTAINS
             etot=atomic_energies(ikind), &
             iunit=-1, &
             xc_section=xc_section_atom, &
+            rel_control=rel_control, &
             converged=converged)
 
          IF (converged) THEN
@@ -2216,9 +2225,9 @@ CONTAINS
             CALL cp_warn(__LOCATION__, "The energy of the isolated atom "// &
                          TRIM(qs_kind_set(ikind)%name)//" did not converge. Prokyon chooses the"// &
                          " energy offset itself.")
+            CALL section_vals_release(xc_section_atom)
             RETURN
          END IF
-         
 
          IF (iw > 0) THEN
 
@@ -2233,11 +2242,7 @@ CONTAINS
 
       END DO
 
-      !IF (vdw_explicit) THEN
-         CALL section_vals_release(xc_section_atom)
-!~          CALL section_vals_val_set(vdw_section, "_SECTION_PARAMETERS_", &
-!~                              l_val = .TRUE.)
-      !END IF
+      CALL section_vals_release(xc_section_atom)
 
       IF (PRESENT(e_offset)) e_offset = e_sum
 
@@ -2249,9 +2254,51 @@ CONTAINS
          WRITE (iw, '(T2,A,T47,F34.12)') &
             "PROKYON| Total atomic energy [hartree]", e_sum
 
+         DO i = 1, SIZE(unsupported_subsec)
+            IF (neglected(i)) WRITE (iw, '(T2,A)') &
+               "PROKYON| Not included in the atomic energies: "//TRIM(unsupported_subsec(i))
+         END DO
+
       END IF
 
    END SUBROUTINE compute_element_atomic_energies
+
+! **************************************************************************************************
+!> \brief Whether the atom code can calculate the energy of an atomic kind consistently with QS
+!> \param qs_kind     Quickstep kind
+!> \param rel_control Relativistic method of the run
+!> \return Whether the energy can be calculated
+! **************************************************************************************************
+   FUNCTION has_atomic_energy(qs_kind, rel_control) RESULT(supported)
+
+      USE basis_set_types, ONLY: gto_basis_set_type
+
+      TYPE(qs_kind_type), INTENT(IN)                     :: qs_kind
+      TYPE(rel_control_type), INTENT(IN)                 :: rel_control
+      LOGICAL                                            :: supported
+
+      LOGICAL                                            :: has_pp
+      TYPE(gto_basis_set_type), POINTER                  :: orb_basis_set
+
+      NULLIFY (orb_basis_set)
+      CALL get_qs_kind(qs_kind, basis_set=orb_basis_set)
+
+      has_pp = ASSOCIATED(qs_kind%gth_potential) .OR. ASSOCIATED(qs_kind%sgp_potential)
+
+      supported = ASSOCIATED(orb_basis_set) .AND. &
+                  (has_pp .OR. ASSOCIATED(qs_kind%all_potential))
+
+      ! Semi-empirical and tight-binding methods, quantum nuclei, potentials that only SIRIUS uses
+      IF (ASSOCIATED(qs_kind%se_parameter) .OR. &
+          ASSOCIATED(qs_kind%dftb_parameter) .OR. &
+          ASSOCIATED(qs_kind%xtb_parameter) .OR. &
+          ASSOCIATED(qs_kind%cneo_potential) .OR. &
+          ASSOCIATED(qs_kind%upf_potential)) supported = .FALSE.
+
+      ! The atom code has no X2C. Its scaled ZORA differs by several Ha for heavy all-electron atoms.
+      IF (rel_control%rel_method == rel_x2c .AND. .NOT. has_pp) supported = .FALSE.
+
+   END FUNCTION has_atomic_energy
 
 ! **************************************************************************************************
 !> \brief Calculate the isolated, spin-restricted, spherically averaged
@@ -2259,30 +2306,31 @@ CONTAINS
 !>
 !>        Uses the orbital basis set and pseudopotential of the QS kind.
 !>        Artificial atomic confinement is disabled.
+!>        Only for kinds supported by the atom code, see has_atomic_energy.
 !>
 !> \param atomic_kind Atomic kind
 !> \param qs_kind     Corresponding Quickstep kind
 !> \param etot        Atomic reference energy [Ha]
 !> \param iunit       Optional output unit for atomic SCF information
 !> \param xc_section  Exchange-correlation input section
+!> \param rel_control Relativistic method of the run, only used for all-electron atoms
 !> \param converged   Whether the atomic SCF converged
 ! **************************************************************************************************
-   SUBROUTINE calculate_atomic_energy(atomic_kind, qs_kind, etot, iunit, xc_section, converged)
+   SUBROUTINE calculate_atomic_energy(atomic_kind, qs_kind, etot, iunit, xc_section, rel_control, &
+                                      converged)
 
       USE atom_kind_orbitals, ONLY: calculate_atomic_orbitals
-      USE basis_set_types, ONLY: gto_basis_set_type
-      USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite
 
       TYPE(atomic_kind_type), INTENT(IN)                 :: atomic_kind
       TYPE(qs_kind_type), INTENT(IN)                     :: qs_kind
       REAL(KIND=dp), INTENT(OUT)                         :: etot
       INTEGER, INTENT(IN), OPTIONAL                      :: iunit
       TYPE(section_vals_type), POINTER                   :: xc_section
+      TYPE(rel_control_type), POINTER                    :: rel_control
+      LOGICAL, INTENT(OUT)                               :: converged
 
       INTEGER                                            :: iw
       LOGICAL                                            :: ghost, floating
-      LOGICAL, INTENT(OUT)                               :: converged
-      TYPE(gto_basis_set_type), POINTER                  :: orb_basis_set
 
 !   ------------------------------------------------------------------------
 
@@ -2304,61 +2352,18 @@ CONTAINS
                        "Atomic reference calculation requires an XC section.")
       END IF
 
-      IF (ASSOCIATED(qs_kind%se_parameter) .OR. &
-          ASSOCIATED(qs_kind%dftb_parameter) .OR. &
-          ASSOCIATED(qs_kind%xtb_parameter) .OR. &
-          ASSOCIATED(qs_kind%cneo_potential) .OR. &
-          ASSOCIATED(qs_kind%upf_potential)) THEN
-
-         CALL cp_abort(__LOCATION__, &
-                       "Unsupported atomic reference calculation for kind "// &
-                       TRIM(qs_kind%name))
-
-      END IF
-
-      NULLIFY (orb_basis_set)
-
-      CALL get_qs_kind(qs_kind, basis_set=orb_basis_set)
-
-      IF (.NOT. ASSOCIATED(orb_basis_set)) THEN
-         CALL cp_abort(__LOCATION__, &
-                       "No orbital basis set for atomic kind "// &
-                       TRIM(qs_kind%name))
-      END IF
-
-      IF (.NOT. (ASSOCIATED(qs_kind%all_potential) .OR. &
-                 ASSOCIATED(qs_kind%gth_potential) .OR. &
-                 ASSOCIATED(qs_kind%sgp_potential))) THEN
-
-         CALL cp_abort(__LOCATION__, &
-                       "No supported atomic potential for kind "// &
-                       TRIM(qs_kind%name))
-
-      END IF
-
       CALL calculate_atomic_orbitals( &
          atomic_kind=atomic_kind, &
          qs_kind=qs_kind, &
          iunit=iw, &
          confine=.FALSE., &
          xc_section=xc_section, &
+         rel_control=rel_control, &
          force_rks=.TRUE., &
          etot=etot, &
          converged=converged)
 
-      !TODO accept non-converged values, just do not return a reference energy to Prokyon
-!~       IF (.NOT. converged) THEN
-!~          CALL cp_abort(__LOCATION__, &
-!~                        "Atomic reference SCF did not converge for kind "// &
-!~                        TRIM(qs_kind%name))
-!~       END IF
-
-      IF (.NOT. ieee_is_finite(etot)) THEN
-         converged = .FALSE.
-!~          CALL cp_abort(__LOCATION__, &
-!~                        "Non-finite atomic reference energy for kind "// &
-!~                        TRIM(qs_kind%name))
-      END IF
+      IF (.NOT. ieee_is_finite(etot)) converged = .FALSE.
 
    END SUBROUTINE calculate_atomic_energy
 
