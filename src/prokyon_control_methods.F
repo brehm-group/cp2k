@@ -60,6 +60,11 @@ MODULE prokyon_control_methods
                                               molecule_kind_type
    USE rel_control_types,               ONLY: rel_control_type
    USE, INTRINSIC :: IEEE_ARITHMETIC,   ONLY: ieee_is_finite
+#if defined(__HAS_IEEE_EXCEPTIONS)
+   USE ieee_exceptions,                 ONLY: ieee_all,&
+                                              ieee_get_halting_mode,&
+                                              ieee_set_halting_mode
+#endif
 
 #include "./base/base_uses.f90"
 
@@ -734,8 +739,9 @@ CONTAINS
       CHARACTER(KIND=C_CHAR), ALLOCATABLE, target            :: c_str(:)
       TYPE(atomic_kind_type), DIMENSION(:), POINTER          :: atomic_kind_set
       TYPE(qs_kind_type), DIMENSION(:), POINTER              :: qs_kind_set
-
-      CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_init'
+#if defined(__HAS_IEEE_EXCEPTIONS)
+      LOGICAL, DIMENSION(5)                                  :: halt
+#endif
 
 !   ------------------------------------------------------------------------
 
@@ -975,7 +981,16 @@ CONTAINS
             CALL prokyon_check(pk_success, __LOCATION__, "Failed to set restart file name in Prokyon.")
          END IF
 
+         ! Prokyon tests here whether log(-1) and 1/0 are detected as not finite.
+         ! Therefore, we disable the floating point traps of debug builds temporarily.
+#if defined(__HAS_IEEE_EXCEPTIONS)
+         CALL ieee_get_halting_mode(IEEE_ALL, halt)
+         CALL ieee_set_halting_mode(IEEE_ALL, .FALSE.)
+#endif
          pk_success = prokyon_initialize_instance( pk_instance );
+#if defined(__HAS_IEEE_EXCEPTIONS)
+         CALL ieee_set_halting_mode(IEEE_ALL, halt)
+#endif
          CALL prokyon_check(pk_success, __LOCATION__, "Failed to initialize the Prokyon instance.")
          CALL prokyon_fetch_messages(pk_instance)
 
@@ -1160,8 +1175,6 @@ CONTAINS
       INTEGER                                             :: output_unit, pk_success
       TYPE(cp_logger_type), POINTER                       :: logger
 
-      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_send_structure'
-
 !   ------------------------------------------------------------------------
 
       NULLIFY(logger)
@@ -1221,9 +1234,6 @@ CONTAINS
       TYPE(virial_type), POINTER                          :: virial
       TYPE(cp_logger_type), POINTER                       :: logger
       REAL(C_DOUBLE), DIMENSION(:), POINTER               :: pk_stress
-      
-
-      CHARACTER(LEN=*), PARAMETER                        :: routineN = 'prokyon_predict'
 
 !   ------------------------------------------------------------------------
 
@@ -1361,15 +1371,12 @@ CONTAINS
       REAL(KIND=dp), OPTIONAL, INTENT(IN)                 :: cp_energy
 
 #if defined(__PROKYON)
-      INTEGER                                             :: output_unit, pk_success
+      INTEGER                                             :: pk_success
       TYPE(particle_list_type), POINTER                   :: particles
       TYPE(virial_type), POINTER                          :: virial
-      TYPE(cell_type), POINTER                            :: cell      
-      INTEGER(C_INT), DIMENSION(:), ALLOCATABLE, TARGET   :: local_array
+      TYPE(cell_type), POINTER                            :: cell
       !TYPE(prokyon_kernel_status_type), TARGET            :: kernel_status
       TYPE(cp_logger_type), POINTER                       :: logger
-
-      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_add_structure'
 
 !   ------------------------------------------------------------------------
 
@@ -1750,8 +1757,6 @@ CONTAINS
       REAL(KIND=dp), INTENT(IN), OPTIONAL                  :: ref_energy
       LOGICAL                                              :: has_energy_error
       REAL(C_DOUBLE)                                       :: energy
-
-      CHARACTER(LEN=*), PARAMETER                          :: routineN = 'prokyon_print_status'
       
 !   ------------------------------------------------------------------------
 
@@ -1950,7 +1955,6 @@ CONTAINS
 
 #if defined(__PROKYON)
      INTEGER                                              :: pk_success
-     CHARACTER(LEN=*), PARAMETER                          :: routineN = 'prokyon_release'
       
 !   ------------------------------------------------------------------------
 
@@ -2380,7 +2384,6 @@ CONTAINS
       INTEGER, INTENT(IN), OPTIONAL                          :: i_rep_section
       CHARACTER(LEN=*), INTENT(IN), OPTIONAL                 :: pk_name
       CHARACTER(LEN=default_string_length)                   :: my_pk_name
-      CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_set_param_int'
 !   ------------------------------------------------------------------------
 
       value = 0_int_4
@@ -2446,7 +2449,6 @@ CONTAINS
       INTEGER(C_INT)                                         :: pk_success, value_c
       LOGICAL                                                :: value, explicit
       LOGICAL, INTENT(OUT), OPTIONAL                         :: pk_env
-      CHARACTER(LEN=*), PARAMETER                            :: routineN = 'prokyon_set_param_bool'
 !   ------------------------------------------------------------------------
 
       value = .FALSE.
@@ -2495,7 +2497,6 @@ CONTAINS
       INTEGER, INTENT(IN), OPTIONAL                          :: i_rep_section
       CHARACTER(LEN=*), INTENT(IN), OPTIONAL                 :: pk_name
       CHARACTER(LEN=default_string_length)                   :: my_pk_name
-      CHARACTER(LEN=*), PARAMETER                         :: routineN = 'prokyon_set_param_real'
 !   ------------------------------------------------------------------------
 
       value = 0.0_dp
