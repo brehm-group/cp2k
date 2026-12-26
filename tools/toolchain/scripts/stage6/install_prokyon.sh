@@ -88,6 +88,58 @@ case "$with_prokyon" in
     ;;
 esac
 
+# OpenBLAS 0.3.34 can deadlock if it is called in an OpenMP parallel region after the number of threads
+# was set, as Prokyon does (OpenBLAS issue #5947). The OpenBLAS built by the toolchain is patched. Any
+# other one is tested, because a patched version still has the same version number.
+if [ "$with_prokyon" != "__DONTUSE__" ] && [ "${MATH_MODE}" = "openblas" ] &&
+  [ "${with_openblas}" != "__INSTALL__" ]; then
+  echo "Testing OpenBLAS in OpenMP parallel regions"
+  cd "${BUILDDIR}"
+  cat << 'EOF' > check_openblas.c
+#include <omp.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <unistd.h>
+void openblas_set_num_threads(int);
+void dgemm_(const char *, const char *, const int *, const int *, const int *,
+            const double *, const double *, const int *, const double *,
+            const int *, const double *, double *, const int *);
+static void timeout(int sig) {
+  (void)sig;
+  _exit(3);
+}
+int main(void) {
+  const int n = 256;
+  const double one = 1.0, zero = 0.0;
+  double *a = calloc(n * n, sizeof(double));
+  double *c = calloc(2 * n * n, sizeof(double));
+  signal(SIGALRM, timeout);
+  alarm(3);
+  omp_set_dynamic(0);
+  omp_set_max_active_levels(1);
+  openblas_set_num_threads(2);
+#pragma omp parallel num_threads(2)
+  dgemm_("N", "N", &n, &n, &n, &one, a, &n, a, &n, &zero,
+         c + omp_get_thread_num() * n * n, &n);
+  return 0;
+}
+EOF
+  openblas_status=0
+  if ${CC} -fopenmp check_openblas.c -o check_openblas ${OPENBLAS_LDFLAGS} ${OPENBLAS_LIBS} \
+    > check_openblas.log 2>&1; then
+    ./check_openblas >> check_openblas.log 2>&1 || openblas_status=$?
+  else
+    openblas_status=1
+  fi
+  if [ ${openblas_status} -eq 3 ]; then
+    report_warning ${LINENO} "Your OpenBLAS deadlocks in OpenMP parallel regions (OpenBLAS issue #5947).
+CP2K runs with Prokyon will hang if MAX_THREADS is larger than 1. Use --with-openblas=install to build
+the patched version of the toolchain, or use another version of OpenBLAS than 0.3.34."
+  elif [ ${openblas_status} -ne 0 ]; then
+    report_warning ${LINENO} "Could not test OpenBLAS, see ${BUILDDIR}/check_openblas.log"
+  fi
+fi
+
 if [ "$with_prokyon" != "__DONTUSE__" ]; then
   cat << EOF > "${BUILDDIR}/setup_prokyon"
 export PROKYON_VER="${prokyon_ver}"
