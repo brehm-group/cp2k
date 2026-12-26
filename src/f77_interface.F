@@ -128,7 +128,7 @@ MODULE f77_interface
                                               offload_set_chosen_device
    USE periodic_table,                  ONLY: init_periodic_table
    USE prokyon_control_methods,         ONLY: prokyon_env_init
-   USE prokyon_interface_types,         ONLY: prokyon_env_type   
+   USE prokyon_interface_types,         ONLY: prokyon_env_type
    USE pwdft_environment,               ONLY: pwdft_init
    USE pwdft_environment_types,         ONLY: pwdft_env_create,&
                                               pwdft_environment_type
@@ -648,11 +648,8 @@ CONTAINS
          nforce_eval, ngroups, nsubforce_size, unit_nr
       INTEGER, DIMENSION(:), POINTER                     :: group_distribution, i_force_eval, &
                                                             lgroup_distribution
-      LOGICAL                                            :: check, do_otf_MLFF, &
-                                                            do_qmmm_force_mixing, &
-                                                            multiple_subsys, my_owns_out_unit, &
-                                                            use_motion_section, &
-                                                            use_multiple_para_env
+      LOGICAL :: check, do_otf_MLFF, do_qmmm_force_mixing, multiple_subsys, my_owns_out_unit, &
+         use_motion_section, use_multiple_para_env
       TYPE(cp_logger_type), POINTER                      :: logger, my_logger
       TYPE(eip_environment_type), POINTER                :: eip_env
       TYPE(embed_env_type), POINTER                      :: embed_env
@@ -675,8 +672,8 @@ CONTAINS
       TYPE(qs_environment_type), POINTER                 :: qs_env
       TYPE(section_type), POINTER                        :: section
       TYPE(section_vals_type), POINTER :: fe_section, force_env_section, force_env_sections, &
-           fp_section, input_file, otf_mlff_section, qmmm_section, qmmmx_section, root_section,&
-           subsys_section, wrk_section
+         fp_section, input_file, otf_mlff_section, qmmm_section, qmmmx_section, root_section, &
+         subsys_section, wrk_section
       TYPE(timer_env_type), POINTER                      :: timer_env
 
       CPASSERT(ASSOCIATED(input_declaration))

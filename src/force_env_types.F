@@ -165,7 +165,7 @@ MODULE force_env_types
       TYPE(ipi_environment_type), POINTER              :: ipi_env => NULL()
       TYPE(section_vals_type), POINTER                 :: force_env_section => NULL()
       TYPE(section_vals_type), POINTER                 :: root_section => NULL()
-      TYPE(prokyon_env_type), POINTER                  :: prokyon_env => NULL()      
+      TYPE(prokyon_env_type), POINTER                  :: prokyon_env => NULL()
    END TYPE force_env_type
 
 ! **************************************************************************************************
@@ -301,7 +301,7 @@ CONTAINS
             IF (ASSOCIATED(force_env%prokyon_env)) THEN
                CALL prokyon_env_release(force_env%prokyon_env)
                DEALLOCATE (force_env%prokyon_env)
-            END IF            
+            END IF
             CALL section_vals_release(force_env%force_env_section)
             CALL section_vals_release(force_env%root_section)
             IF (ALLOCATED(force_env%f_with_fixed_atoms)) DEALLOCATE (force_env%f_with_fixed_atoms)

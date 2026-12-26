@@ -104,7 +104,7 @@ CONTAINS
 !>        scalar-relativistic Hamiltonian (scaled ZORA for X2C), otherwise without relativistic terms
 !> \param etot       Atomic total energy [Ha]
 !> \param force_rks  Ignore magnetization and broken-symmetry occupations
-!> \param converged  Whether the atomic SCF calculation converged  
+!> \param converged  Whether the atomic SCF calculation converged
 ! **************************************************************************************************
    SUBROUTINE calculate_atomic_orbitals(atomic_kind, qs_kind, agrid, iunit, pmat, fmat, &
                                         density, wavefunction, wfninfo, confine, xc_section, nocc, &
@@ -119,8 +119,6 @@ CONTAINS
       REAL(KIND=dp), DIMENSION(:), OPTIONAL, POINTER     :: density
       REAL(KIND=dp), DIMENSION(:, :), OPTIONAL, POINTER  :: wavefunction, wfninfo
       LOGICAL, INTENT(IN), OPTIONAL                      :: confine
-      LOGICAL, INTENT(IN), OPTIONAL                      :: force_rks
-      LOGICAL, INTENT(OUT), OPTIONAL                     :: converged
       TYPE(section_vals_type), OPTIONAL, POINTER         :: xc_section
       INTEGER, DIMENSION(:), OPTIONAL                    :: nocc
       INTEGER, INTENT(IN), OPTIONAL                      :: which_l, which_n
@@ -128,6 +126,9 @@ CONTAINS
       REAL(KIND=dp), DIMENSION(:), INTENT(INOUT), &
          OPTIONAL, POINTER                               :: ao_coef
       TYPE(rel_control_type), OPTIONAL, POINTER          :: rel_control
+      REAL(KIND=dp), INTENT(OUT), OPTIONAL               :: etot
+      LOGICAL, INTENT(IN), OPTIONAL                      :: force_rks
+      LOGICAL, INTENT(OUT), OPTIONAL                     :: converged
 
       INTEGER                                            :: i, ii, j, k, k1, k2, l, ll, m, mb, mo, &
                                                             nr, nset, nsgf, projector_index, &
@@ -137,10 +138,9 @@ CONTAINS
       INTEGER, DIMENSION(0:lmat, 100)                    :: set_index, shell_index
       INTEGER, DIMENSION(:), POINTER                     :: nshell
       INTEGER, DIMENSION(:, :), POINTER                  :: first_sgf, ls
-      LOGICAL                                            :: ecp_semi_local, ghost, has_pp, uks, &
-                                                            use_rks, scf_converged
+      LOGICAL                                            :: ecp_semi_local, ghost, has_pp, &
+                                                            scf_converged, uks, use_rks
       REAL(KIND=dp)                                      :: ok, qleft, scal, take, zeff
-      REAL(KIND=dp), INTENT(OUT), OPTIONAL               :: etot      
       REAL(KIND=dp), DIMENSION(0:lmat, 10)               :: occupation_neutral
       REAL(KIND=dp), DIMENSION(0:lmat, 10, 2)            :: edelta
       TYPE(all_potential_type), POINTER                  :: all_potential
@@ -153,7 +153,6 @@ CONTAINS
       TYPE(gto_basis_set_type), POINTER                  :: orb_basis_set
       TYPE(sgp_potential_type), POINTER                  :: sgp_potential
 
-      
       use_rks = PRESENT(ao_coef)
 
       IF (PRESENT(force_rks)) THEN
@@ -164,7 +163,7 @@ CONTAINS
 
       IF (PRESENT(etot)) etot = 0.0_dp
       IF (PRESENT(converged)) converged = .FALSE.
-      
+
       IF (PRESENT(ao_coef) .OR. PRESENT(which_l) .OR. &
           PRESENT(which_n) .OR. PRESENT(proj_shell_charge)) THEN
          IF (.NOT. PRESENT(ao_coef) .OR. .NOT. PRESENT(which_l) .OR. &
@@ -260,11 +259,10 @@ CONTAINS
       ! optimization defaults
       atom%optimization = atom_optimization
 
-
       IF (PRESENT(etot)) THEN
          atom%optimization%eps_scf = 1.0e-9_dp
       END IF
-      
+
       ! set up the electronic state
       CALL init_atom_electronic_state(atomic_kind=atomic_kind, &
                                       qs_kind=qs_kind, &
@@ -440,10 +438,10 @@ CONTAINS
             etot = atom%energy%etot
          END IF
       ELSE
-         scf_converged = .TRUE.         
+         scf_converged = .TRUE.
       END IF
       IF (PRESENT(converged)) converged = scf_converged
-      
+
       IF (PRESENT(pmat)) THEN
          ! recover density matrix in CP2K/GPW order and normalization
          CALL get_gto_basis_set(orb_basis_set, &
