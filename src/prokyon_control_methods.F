@@ -7,7 +7,7 @@
 
 ! **************************************************************************************************
 !> \brief Interface to Prokyon, a library for on-the-fly machine learning of interatomic potentials
-!>        <https://brehm-group.github.io/prokyon>
+!>        <https://prokyon-lib.org>
 !> \author Hossam Elgabarty, Omid Shayestehpour
 ! **************************************************************************************************
 MODULE prokyon_control_methods
@@ -923,7 +923,7 @@ CONTAINS
 
          CALL section_vals_val_get(mlff_section, "OUTPUT_FILE", c_val=pk_log_file);
          IF (pk_log_file == "") THEN
-            pk_log_file = TRIM(logger%iter_info%project_name)//"_prokyonLog.log"//C_NULL_CHAR
+            pk_log_file = TRIM(logger%iter_info%project_name)//"-prokyon.log"//C_NULL_CHAR
          ELSE
             pk_log_file = TRIM(pk_log_file)//C_NULL_CHAR
          END IF

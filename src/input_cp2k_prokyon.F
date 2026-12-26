@@ -52,9 +52,15 @@ CONTAINS
 
       CPASSERT(.NOT. ASSOCIATED(section))
       CALL section_create(section, __LOCATION__, name="OTF_MLFF", &
-                          description="Section controlling on-the-fly training of a machine-learning force"//&
-                          " field. Model parameters that are not set here are taken from the Prokyon"//&
-                          " input file (see INPUT_FILE) or from the defaults of Prokyon."//&
+                          description="On-the-fly training of a machine-learning force field with the Prokyon"//&
+                          " library. Once the model is reliable, it replaces most of the reference"//&
+                          " (electronic structure) steps."//&
+                          " The keywords listed here do not cover all input options of Prokyon."//&
+                          " The others can be set in a Prokyon input file, see INPUT_FILE. For the"//&
+                          " complete list of input options, see"//&
+                          " [Prokyon's documentation](https://brehm-group.github.io/prokyon/guide/input.html)."//&
+                          " Model parameters that are not set here are taken from the Prokyon input"//&
+                          " file or from the defaults of Prokyon."//&
                           " Electronic properties, for example charges, dipole moments or cube files,"//&
                           " are only calculated in reference steps.", &
                           repeats=.FALSE.)
@@ -286,7 +292,7 @@ CONTAINS
 
       CALL keyword_create(keyword, __LOCATION__, name="OUTPUT_FILE", &
                           description="Name of the Prokyon log file. The default is"//&
-                          " PROJECT_NAME_prokyonLog.log. It contains all messages of Prokyon. Errors and"//&
+                          " PROJECT_NAME-prokyon.log. It contains all messages of Prokyon. Errors and"//&
                           " warnings are also printed in the CP2K output, the other messages only if"//&
                           " PRINT_LEVEL is HIGH or DEBUG.", &
                           usage="OUTPUT_FILE <FILENAME>", &

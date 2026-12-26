@@ -395,7 +395,7 @@ Prokyon trains machine-learning force fields on the fly during a CP2K simulation
 simulation, fast ML steps replace most of the expensive reference steps once the model is reliable.
 Support can be enabled by passing `-DCP2K_USE_PROKYON=ON` to CMake.
 
-- For more information see <https://brehm-group.github.io/prokyon>.
+- For more information see <https://prokyon-lib.org>.
 - The CP2K toolchain installs it with `--with-prokyon`.
 - Pass `-DProkyon_ROOT=/path/to/prokyon` to CMake if the library is not installed in a default
   location. The OpenMP variant `libprokyon_omp` is preferred over the serial `libprokyon`.
